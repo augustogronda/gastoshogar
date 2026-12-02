@@ -2,7 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { ensureDefaultHousehold, invalidateHouseholdCache } from "@/lib/db-init";
-import { calculateMonthlyPool } from "@/lib/finance-engine";
+import { calculateMonthlyPool, calculateMonthCloseBreakdown } from "@/lib/finance-engine";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import crypto from "crypto";
@@ -372,6 +372,7 @@ export async function getDashboardData(targetYear?: number, targetMonth?: number
       name: u.name,
       salary: incomeRecord?.amount ?? 0,
       contributionPct: incomeRecord?.contributionPct ?? household.defaultRate ?? 0.60,
+      carriedOverAmount: incomeRecord?.carriedOverAmount ?? 0,
       outOfPocketPaid: outOfPocketByUser[u.id] ?? 0,
     };
   });
@@ -842,8 +843,11 @@ export async function transferSurplusToFCIAction(periodId: string, fundId: strin
     .filter((w) => w.destination === "POOL_FUND")
     .reduce((acc, w) => acc + w.amount, 0);
 
+  const memberCarriedOver = period.incomes.reduce((acc, i) => acc + (i.carriedOverAmount || 0), 0);
+
   const totalPool =
     period.incomes.reduce((acc, i) => acc + i.targetPoolAmount, 0) +
+    memberCarriedOver +
     (period.carriedOverBalance || 0) +
     fciWithdrawnToPool;
   const totalSpent = period.expenses.reduce((acc, e) => acc + e.amount, 0);
@@ -1090,6 +1094,7 @@ export async function getYearPeriodsStatusAction(year: number) {
 export async function closeMonthAction(
   periodId: string,
   options?: {
+    memberActions?: Record<string, "CARRY_OVER" | "INVEST_FCI">;
     surplusAction?: "CARRY_OVER" | "INVEST_FCI";
     fundId?: string;
   }
@@ -1112,59 +1117,109 @@ export async function closeMonthAction(
 
   if (!period) throw new Error("Período no encontrado");
 
+  // Reconstruir poolSummary y desglose por integrante con el mismo motor financiero
+  const outOfPocketByUser: Record<string, number> = {};
+  let poolFundExpenses = 0;
+  for (const user of period.household.users) {
+    outOfPocketByUser[user.id] = 0;
+  }
+  for (const expense of period.expenses) {
+    if (expense.isFromPoolFund) {
+      poolFundExpenses += expense.amount;
+    } else {
+      outOfPocketByUser[expense.paidById] =
+        (outOfPocketByUser[expense.paidById] ?? 0) + expense.amount;
+    }
+  }
+
+  const engineMembers = period.household.users.map((u) => {
+    const inc = period.incomes.find((i) => i.userId === u.id);
+    return {
+      userId: u.id,
+      name: u.name,
+      salary: inc?.amount ?? 0,
+      contributionPct: inc?.contributionPct ?? period.household.defaultRate ?? 0.60,
+      carriedOverAmount: inc?.carriedOverAmount ?? 0,
+      outOfPocketPaid: outOfPocketByUser[u.id] ?? 0,
+    };
+  });
+
+  const invested = period.investmentTransfer ? period.investmentTransfer.amount : 0;
   const fciWithdrawnToPool = (period.fciWithdrawals || [])
     .filter((w) => w.destination === "POOL_FUND")
     .reduce((acc, w) => acc + w.amount, 0);
 
-  // Calcular el remanente no invertido (incluye saldo acumulado del mes anterior al 100%, sin aplicar 60%)
-  const salaryPool = period.incomes.reduce((acc, i) => acc + i.targetPoolAmount, 0);
-  const totalPool = salaryPool + (period.carriedOverBalance || 0) + fciWithdrawnToPool;
-  const totalSpent = period.expenses.reduce((acc, e) => acc + e.amount, 0);
-  const invested = period.investmentTransfer ? period.investmentTransfer.amount : 0;
+  const poolSummary = calculateMonthlyPool(
+    engineMembers,
+    poolFundExpenses,
+    period.carriedOverBalance || 0,
+    invested,
+    fciWithdrawnToPool
+  );
 
-  const uninvestedSurplus = Math.max(0, totalPool - totalSpent - invested);
-  const surplusAction = options?.surplusAction ?? "CARRY_OVER";
+  const breakdown = calculateMonthCloseBreakdown(poolSummary);
+  const uninvestedSurplus = poolSummary.remainingPool;
+  const fallbackAction = options?.surplusAction ?? "CARRY_OVER";
 
-  let carryOverForNextMonth = 0;
-  let investedNow = 0;
+  const carryOverByUser: Record<string, number> = {};
+  const fciQuotaByUser: Record<string, number> = {};
+  let totalToInvestFCI = 0;
 
-  if (surplusAction === "INVEST_FCI") {
-    if (uninvestedSurplus > 0 && !period.investmentTransfer) {
-      const targetFundId = options?.fundId || period.household.investments[0]?.id;
-      if (!targetFundId) {
-        throw new Error("No se encontró un Fondo Común de Inversión para liquidar el remanente.");
-      }
-
-      const [incA, incB] = period.incomes;
-      const ratioA = salaryPool > 0 && incA ? incA.targetPoolAmount / salaryPool : 0.5;
-      const ratioB = salaryPool > 0 && incB ? incB.targetPoolAmount / salaryPool : 0.5;
-
-      await prisma.investmentContribution.create({
-        data: {
-          fundId: targetFundId,
-          periodId,
-          amount: uninvestedSurplus,
-          userAQuota: uninvestedSurplus * ratioA,
-          userBQuota: uninvestedSurplus * ratioB,
-        },
-      });
-
-      await prisma.investmentFund.update({
-        where: { id: targetFundId },
-        data: {
-          currentValue: {
-            increment: uninvestedSurplus,
-          },
-        },
-      });
-
-      investedNow = uninvestedSurplus;
+  for (const m of breakdown.members) {
+    const memberAction = options?.memberActions?.[m.userId] ?? fallbackAction;
+    const memberAmount = Math.max(0, m.toLiquidateToFCI);
+    if (memberAction === "INVEST_FCI") {
+      totalToInvestFCI += memberAmount;
+      fciQuotaByUser[m.userId] = memberAmount;
+      carryOverByUser[m.userId] = 0;
+    } else {
+      fciQuotaByUser[m.userId] = 0;
+      carryOverByUser[m.userId] = memberAmount;
     }
-    // Al liquidar al FCI, no se arrastra saldo al mes siguiente
-    carryOverForNextMonth = 0;
-  } else {
-    // Pasar como saldo disponible acumulativo al mes siguiente (sin aplicar regla del 60%)
-    carryOverForNextMonth = uninvestedSurplus;
+  }
+
+  // Si existiera un saldo legado sin dueño individual (de cierres anteriores), aplicar fallbackAction
+  let legacyCarryOverForNextMonth = 0;
+  if (breakdown.fromPreviousCarryOver > 0) {
+    if (fallbackAction === "INVEST_FCI") {
+      totalToInvestFCI += breakdown.fromPreviousCarryOver;
+    } else {
+      legacyCarryOverForNextMonth = breakdown.fromPreviousCarryOver;
+    }
+  }
+
+  let investedNow = 0;
+  if (totalToInvestFCI > 0 && !period.investmentTransfer) {
+    const targetFundId = options?.fundId || period.household.investments[0]?.id;
+    if (!targetFundId) {
+      throw new Error("No se encontró un Fondo Común de Inversión para liquidar el remanente.");
+    }
+
+    const userAId = period.household.users[0]?.id;
+    const userBId = period.household.users[1]?.id;
+    const quotaA = (userAId ? fciQuotaByUser[userAId] : 0) || 0;
+    const quotaB = (userBId ? fciQuotaByUser[userBId] : 0) || 0;
+
+    await prisma.investmentContribution.create({
+      data: {
+        fundId: targetFundId,
+        periodId,
+        amount: totalToInvestFCI,
+        userAQuota: quotaA,
+        userBQuota: quotaB,
+      },
+    });
+
+    await prisma.investmentFund.update({
+      where: { id: targetFundId },
+      data: {
+        currentValue: {
+          increment: totalToInvestFCI,
+        },
+      },
+    });
+
+    investedNow = totalToInvestFCI;
   }
 
   // Marcar período actual como cerrado
@@ -1180,7 +1235,6 @@ export async function closeMonthAction(
   const nextMonth = period.month === 12 ? 1 : period.month + 1;
   const nextYear = period.month === 12 ? period.year + 1 : period.year;
 
-  // Buscar o crear el siguiente período
   const nextPeriod = await prisma.monthlyPeriod.findUnique({
     where: {
       householdId_year_month: {
@@ -1192,40 +1246,76 @@ export async function closeMonthAction(
   });
 
   if (nextPeriod) {
-    // Si ya existe, actualizamos el saldo arrastrado
     await prisma.monthlyPeriod.update({
       where: { id: nextPeriod.id },
       data: {
-        carriedOverBalance: carryOverForNextMonth,
+        carriedOverBalance: legacyCarryOverForNextMonth,
       },
     });
+
+    // Actualizar el saldo arrastrado individual de cada persona (sin pisar su sueldo ni % del mes siguiente)
+    for (const u of period.household.users) {
+      const currentIncome = period.incomes.find((i) => i.userId === u.id);
+      const userCarryOver = carryOverByUser[u.id] ?? 0;
+      const inheritedAmount = currentIncome?.amount ?? 0;
+      const inheritedPct = currentIncome?.contributionPct ?? period.household.defaultRate ?? 0.60;
+
+      await prisma.income.upsert({
+        where: {
+          userId_periodId: {
+            userId: u.id,
+            periodId: nextPeriod.id,
+          },
+        },
+        update: {
+          carriedOverAmount: userCarryOver,
+        },
+        create: {
+          userId: u.id,
+          periodId: nextPeriod.id,
+          amount: inheritedAmount,
+          contributionPct: inheritedPct,
+          targetPoolAmount: inheritedAmount * inheritedPct,
+          carriedOverAmount: userCarryOver,
+        },
+      });
+    }
   } else {
-    // Si aún no existe, lo creamos heredando los sueldos del período actual y con el saldo arrastrado
+    // Si aún no existe, lo creamos heredando sueldos y asignando el saldo arrastrado individual a cada persona
     await prisma.monthlyPeriod.create({
       data: {
         householdId: period.householdId,
         year: nextYear,
         month: nextMonth,
-        carriedOverBalance: carryOverForNextMonth,
+        carriedOverBalance: legacyCarryOverForNextMonth,
         incomes: {
-          create: period.incomes.map((i) => ({
-            userId: i.userId,
-            amount: i.amount,
-            contributionPct: i.contributionPct,
-            targetPoolAmount: i.targetPoolAmount,
-          })),
+          create: period.household.users.map((u) => {
+            const currentIncome = period.incomes.find((i) => i.userId === u.id);
+            const inheritedAmount = currentIncome?.amount ?? 0;
+            const inheritedPct = currentIncome?.contributionPct ?? period.household.defaultRate ?? 0.60;
+            return {
+              userId: u.id,
+              amount: inheritedAmount,
+              contributionPct: inheritedPct,
+              targetPoolAmount: inheritedAmount * inheritedPct,
+              carriedOverAmount: carryOverByUser[u.id] ?? 0,
+            };
+          }),
         },
       },
     });
   }
 
+  const totalCarriedOverNextMonth =
+    Object.values(carryOverByUser).reduce((acc, v) => acc + v, 0) + legacyCarryOverForNextMonth;
+
   revalidatePath("/");
   return {
     success: true,
     uninvestedSurplus,
-    carryOverForNextMonth,
+    carryOverForNextMonth: totalCarriedOverNextMonth,
+    carryOverByUser,
     investedNow,
-    surplusAction,
   };
 }
 
@@ -1244,7 +1334,7 @@ export async function reopenMonthAction(periodId: string) {
     },
   });
 
-  // Mes siguiente: si estaba abierto, quitamos el saldo arrastrado para recalcular
+  // Mes siguiente: si estaba abierto, quitamos el saldo arrastrado (común e individual) para recalcular
   const nextMonth = period.month === 12 ? 1 : period.month + 1;
   const nextYear = period.month === 12 ? period.year + 1 : period.year;
 
@@ -1263,6 +1353,13 @@ export async function reopenMonthAction(periodId: string) {
       where: { id: nextPeriod.id },
       data: {
         carriedOverBalance: 0,
+      },
+    });
+
+    await prisma.income.updateMany({
+      where: { periodId: nextPeriod.id },
+      data: {
+        carriedOverAmount: 0,
       },
     });
   }

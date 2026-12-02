@@ -8,14 +8,16 @@ export interface MemberContribution {
   name: string;
   salary: number;
   contributionPct: number; // Ej. 0.60
-  committedAmount: number; // salary * contributionPct
+  salaryCommitted: number; // salary * contributionPct
+  carriedOverAmount: number; // Saldo arrastrado del mes anterior para esta persona (100% disp.)
+  committedAmount: number; // salaryCommitted + carriedOverAmount
   outOfPocketPaid: number; // Lo que pagó con su tarjeta/efectivo
 }
 
 export interface PoolSummary {
   totalSalaries: number;
   salaryPool: number; // 60% de ambos sueldos
-  carriedOverBalance: number; // Saldo no invertido arrastrado del mes anterior
+  carriedOverBalance: number; // Saldo no invertido arrastrado del mes anterior (por persona + legado)
   totalAvailablePool: number; // salaryPool + carriedOverBalance + fciWithdrawnToPool
   fciWithdrawnToPool: number; // Retiros del FCI inyectados como saldo disponible este mes
   totalExpenses: number;
@@ -25,7 +27,9 @@ export interface PoolSummary {
   memberBalances: Array<{
     userId: string;
     name: string;
-    committedAmount: number;
+    salaryCommitted: number; // 60% de su sueldo
+    carriedOverAmount: number; // Saldo arrastrado personal del mes anterior (100% disp.)
+    committedAmount: number; // salaryCommitted + carriedOverAmount
     outOfPocketPaid: number;
     netBalance: number; // outOfPocketPaid - committedAmount
     fciQuotaSharePct: number; // % que le corresponde de ahorros/FCI
@@ -38,30 +42,37 @@ export function calculateMonthlyPool(
     name: string;
     salary: number;
     contributionPct?: number;
+    carriedOverAmount?: number;
     outOfPocketPaid: number;
   }>,
   poolExpensesPaidFromCommonFund: number = 0,
-  carriedOverBalance: number = 0,
+  legacyCarriedOverBalance: number = 0,
   investedInFCI: number = 0,
   fciWithdrawnToPool: number = 0
 ): PoolSummary {
   const memberContributions: MemberContribution[] = members.map((m) => {
     const pct = m.contributionPct ?? 0.60;
+    const salaryCommitted = m.salary * pct;
+    const carriedOverAmount = Math.max(0, m.carriedOverAmount ?? 0);
     return {
       userId: m.userId,
       name: m.name,
       salary: m.salary,
       contributionPct: pct,
-      committedAmount: m.salary * pct,
+      salaryCommitted,
+      carriedOverAmount,
+      committedAmount: salaryCommitted + carriedOverAmount,
       outOfPocketPaid: m.outOfPocketPaid,
     };
   });
 
   const totalSalaries = memberContributions.reduce((acc, m) => acc + m.salary, 0);
-  const salaryPool = memberContributions.reduce((acc, m) => acc + m.committedAmount, 0);
-  
-  // Fondo disponible total = 60% de este mes + saldo a favor no invertido del mes anterior + retiros inyectados al mes
-  const totalAvailablePool = salaryPool + Math.max(0, carriedOverBalance) + Math.max(0, fciWithdrawnToPool);
+  const salaryPool = memberContributions.reduce((acc, m) => acc + m.salaryCommitted, 0);
+  const totalMemberCarriedOver = memberContributions.reduce((acc, m) => acc + m.carriedOverAmount, 0);
+  const carriedOverBalance = Math.max(0, legacyCarriedOverBalance) + totalMemberCarriedOver;
+
+  // Fondo disponible total = 60% de este mes + saldo acumulado (100% sin regla del 60%) + retiros inyectados al mes
+  const totalAvailablePool = salaryPool + carriedOverBalance + Math.max(0, fciWithdrawnToPool);
 
   const totalOutOfPocket = memberContributions.reduce((acc, m) => acc + m.outOfPocketPaid, 0);
   const totalExpenses = totalOutOfPocket + poolExpensesPaidFromCommonFund;
@@ -77,11 +88,13 @@ export function calculateMonthlyPool(
   const memberBalances = memberContributions.map((m) => {
     const netBalance = m.outOfPocketPaid - m.committedAmount;
     const fciQuotaSharePct =
-      salaryPool > 0 ? (m.committedAmount / salaryPool) * 100 : 50;
+      salaryPool > 0 ? (m.salaryCommitted / salaryPool) * 100 : 50;
 
     return {
       userId: m.userId,
       name: m.name,
+      salaryCommitted: m.salaryCommitted,
+      carriedOverAmount: m.carriedOverAmount,
       committedAmount: m.committedAmount,
       outOfPocketPaid: m.outOfPocketPaid,
       netBalance,
@@ -106,10 +119,12 @@ export function calculateMonthlyPool(
 export interface MonthCloseMemberLiquidation {
   userId: string;
   name: string;
+  salaryCommitted: number;
+  carriedOverAmount: number;
   committedAmount: number;
   outOfPocketPaid: number;
   individualRemaining: number; // committedAmount - outOfPocketPaid
-  toLiquidateToFCI: number; // Monto >= 0 que le corresponde liquidar al FCI
+  toLiquidateToFCI: number; // Monto >= 0 que le corresponde liquidar al FCI o pasar al mes siguiente
 }
 
 export interface MonthCloseBreakdown {
@@ -130,12 +145,24 @@ export interface MonthCloseBreakdown {
  * contemplando si alguno se excedió de su aporte comprometido o si hay saldo acumulado previo.
  */
 export function calculateMonthCloseBreakdown(
-  poolSummary: Pick<PoolSummary, "remainingPool" | "memberBalances">
+  poolSummary: {
+    remainingPool: number;
+    memberBalances: Array<{
+      userId: string;
+      name: string;
+      salaryCommitted?: number;
+      carriedOverAmount?: number;
+      committedAmount: number;
+      outOfPocketPaid: number;
+    }>;
+  }
 ): MonthCloseBreakdown {
   const remainingPool = Math.max(0, poolSummary.remainingPool || 0);
   const baseMembers = poolSummary.memberBalances.map((m) => ({
     userId: m.userId,
     name: m.name,
+    salaryCommitted: m.salaryCommitted ?? m.committedAmount,
+    carriedOverAmount: m.carriedOverAmount ?? 0,
     committedAmount: m.committedAmount,
     outOfPocketPaid: m.outOfPocketPaid,
     individualRemaining: m.committedAmount - m.outOfPocketPaid,

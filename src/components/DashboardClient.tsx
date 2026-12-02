@@ -100,7 +100,7 @@ interface DashboardClientProps {
       status: string;
       carriedOverBalance: number;
       closedAt?: Date | string | null;
-      incomes: Array<{ userId: string; amount: number; contributionPct: number; targetPoolAmount: number }>;
+      incomes: Array<{ userId: string; amount: number; contributionPct: number; targetPoolAmount: number; carriedOverAmount?: number }>;
       expenses: ExpenseItem[];
       investmentTransfer: { id: string; amount: number } | null;
       fciWithdrawals?: Array<{
@@ -124,6 +124,8 @@ interface DashboardClientProps {
       memberBalances: Array<{
         userId: string;
         name: string;
+        salaryCommitted?: number;
+        carriedOverAmount?: number;
         committedAmount: number;
         outOfPocketPaid: number;
         netBalance: number;
@@ -281,7 +283,8 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
   const [isSalaryModalOpen, setIsSalaryModalOpen] = useState(false);
   const [isFCIModalOpen, setIsFCIModalOpen] = useState(false);
   const [isCloseModalOpen, setIsCloseModalOpen] = useState(false);
-  const [closeSurplusAction, setCloseSurplusAction] = useState<"INVEST_FCI" | "CARRY_OVER">("INVEST_FCI");
+  const [memberCloseActions, setMemberCloseActions] = useState<Record<string, "INVEST_FCI" | "CARRY_OVER">>({});
+  const [legacyCarryOverAction, setLegacyCarryOverAction] = useState<"INVEST_FCI" | "CARRY_OVER">("CARRY_OVER");
   const [isProcessingClose, setIsProcessingClose] = useState(false);
   const [selectedExpense, setSelectedExpense] = useState<EditableExpense | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
@@ -702,16 +705,22 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
   const handleCloseMonth = async () => {
     setIsProcessingClose(true);
     try {
-      const actionToRun: "INVEST_FCI" | "CARRY_OVER" =
-        poolSummary.remainingPool > 0 &&
-        closeSurplusAction === "INVEST_FCI" &&
-        !!investmentFund?.id &&
-        !period.investmentTransfer
-          ? "INVEST_FCI"
-          : "CARRY_OVER";
+      const canInvestToFCI = !!investmentFund?.id && !period.investmentTransfer;
+      const defaultAction: "INVEST_FCI" | "CARRY_OVER" = canInvestToFCI ? "INVEST_FCI" : "CARRY_OVER";
+
+      const resolvedMemberActions: Record<string, "INVEST_FCI" | "CARRY_OVER"> = {};
+      for (const mb of poolSummary.memberBalances) {
+        const chosen = memberCloseActions[mb.userId] ?? defaultAction;
+        resolvedMemberActions[mb.userId] =
+          chosen === "INVEST_FCI" && canInvestToFCI ? "INVEST_FCI" : "CARRY_OVER";
+      }
+
+      const resolvedLegacyAction: "INVEST_FCI" | "CARRY_OVER" =
+        legacyCarryOverAction === "INVEST_FCI" && canInvestToFCI ? "INVEST_FCI" : "CARRY_OVER";
 
       const result = await closeMonthAction(period.id, {
-        surplusAction: actionToRun,
+        memberActions: resolvedMemberActions,
+        surplusAction: resolvedLegacyAction,
         fundId: investmentFund?.id,
       });
 
@@ -733,7 +742,12 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
       setIsCloseModalOpen(false);
       router.refresh();
 
-      if (result.investedNow > 0) {
+      if (result.investedNow > 0 && result.carryOverForNextMonth > 0) {
+        showToast(
+          `${monthLabel} cerrado • $${Math.round(result.investedNow).toLocaleString("es-AR")} al FCI y +$${Math.round(result.carryOverForNextMonth).toLocaleString("es-AR")} a ${nextMonthName}`,
+          "success"
+        );
+      } else if (result.investedNow > 0) {
         showToast(
           `${monthLabel} cerrado • $${Math.round(result.investedNow).toLocaleString("es-AR")} liquidados al FCI`,
           "success"
@@ -2634,8 +2648,45 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
         (() => {
           const closeBreakdown = calculateMonthCloseBreakdown(poolSummary);
           const canInvestToFCI = !!investmentFund?.id && !period.investmentTransfer && poolSummary.remainingPool > 0;
-          const effectiveSurplusAction: "INVEST_FCI" | "CARRY_OVER" =
-            closeSurplusAction === "INVEST_FCI" && canInvestToFCI ? "INVEST_FCI" : "CARRY_OVER";
+          const defaultMemberAction: "INVEST_FCI" | "CARRY_OVER" = canInvestToFCI ? "INVEST_FCI" : "CARRY_OVER";
+
+          const getEffectiveMemberAction = (userId: string): "INVEST_FCI" | "CARRY_OVER" => {
+            const chosen = memberCloseActions[userId] ?? defaultMemberAction;
+            return chosen === "INVEST_FCI" && canInvestToFCI ? "INVEST_FCI" : "CARRY_OVER";
+          };
+
+          const effectiveLegacyAction: "INVEST_FCI" | "CARRY_OVER" =
+            legacyCarryOverAction === "INVEST_FCI" && canInvestToFCI ? "INVEST_FCI" : "CARRY_OVER";
+
+          let totalToFCI = 0;
+          const carryOverSummary: Array<{ name: string; amount: number; isAugusto: boolean }> = [];
+          const fciSummary: Array<{ name: string; amount: number; isAugusto: boolean }> = [];
+
+          closeBreakdown.members.forEach((m, idx) => {
+            if (m.toLiquidateToFCI <= 0) return;
+            const isAugusto = m.name.toLowerCase().includes("augusto") || idx === 0;
+            const act = getEffectiveMemberAction(m.userId);
+            if (act === "INVEST_FCI") {
+              totalToFCI += m.toLiquidateToFCI;
+              fciSummary.push({ name: m.name, amount: m.toLiquidateToFCI, isAugusto });
+            } else {
+              carryOverSummary.push({ name: m.name, amount: m.toLiquidateToFCI, isAugusto });
+            }
+          });
+
+          if (closeBreakdown.fromPreviousCarryOver > 0) {
+            if (effectiveLegacyAction === "INVEST_FCI") {
+              totalToFCI += closeBreakdown.fromPreviousCarryOver;
+            } else {
+              carryOverSummary.push({
+                name: "Saldo previo",
+                amount: closeBreakdown.fromPreviousCarryOver,
+                isAugusto: true,
+              });
+            }
+          }
+
+          const totalCarryOver = carryOverSummary.reduce((acc, item) => acc + item.amount, 0);
 
           return (
             <div
@@ -2704,37 +2755,55 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                       </div>
                     )}
                     <div className="border-t border-white/[0.08] pt-2 flex justify-between items-center">
-                      <span className="text-xs font-bold text-zinc-200">Remanente del mes:</span>
+                      <span className="text-xs font-bold text-zinc-200">Remanente total del mes:</span>
                       <span className="text-base font-extrabold text-emerald-400 font-mono tabular-nums">
                         ${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}
                       </span>
                     </div>
                   </div>
 
-                  {/* Liquidación por Persona al Fondo de Inversión */}
-                  {poolSummary.remainingPool > 0 && closeBreakdown.members.length > 0 && (
-                    <div className="bg-emerald-950/25 border border-emerald-500/25 rounded-2xl p-4 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
-                          <PiggyBank className="w-3.5 h-3.5" />
-                          A liquidar al FCI por persona
-                        </span>
-                        <span className="text-[10px] text-zinc-400 font-mono">
-                          Total ${Math.round(closeBreakdown.totalToLiquidate).toLocaleString("es-AR")}
+                  {/* Aviso de compensación entre integrantes si uno se excedió de su aporte */}
+                  {closeBreakdown.compensation && (
+                    <div className="bg-amber-950/35 border border-amber-500/30 rounded-2xl p-3.5 text-xs text-amber-100 flex items-start gap-2.5">
+                      <ArrowLeftRight className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed">
+                        <strong className="text-white">{closeBreakdown.compensation.fromName}</strong> debe compensar{" "}
+                        <strong className="text-amber-300 font-mono tabular-nums">
+                          ${Math.round(closeBreakdown.compensation.amount).toLocaleString("es-AR")}
+                        </strong>{" "}
+                        a <strong className="text-white">{closeBreakdown.compensation.toName}</strong> por haber superado su aporte disponible.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Selección Individual por Persona */}
+                  {poolSummary.remainingPool > 0 ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-blue-400" />
+                          Destino del remanente por persona
                         </span>
                       </div>
 
-                      <div className="space-y-1.5">
-                        {closeBreakdown.members.map((m, idx) => {
-                          const isAugusto = m.name.toLowerCase().includes("augusto") || idx === 0;
-                          return (
-                            <div
-                              key={m.userId || m.name}
-                              className="flex items-center justify-between px-3 py-2 rounded-xl bg-black/25 border border-white/[0.06]"
-                            >
+                      {closeBreakdown.members.map((m, idx) => {
+                        const isAugusto = m.name.toLowerCase().includes("augusto") || idx === 0;
+                        const hasRem = m.toLiquidateToFCI > 0;
+                        const memberAction = getEffectiveMemberAction(m.userId);
+
+                        return (
+                          <div
+                            key={m.userId || m.name}
+                            className={`rounded-2xl p-3.5 border space-y-2.5 ${
+                              isAugusto
+                                ? "bg-blue-950/25 border-blue-500/25"
+                                : "bg-rose-950/25 border-rose-500/25"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 min-w-0">
                                 <span
-                                  className={`w-2 h-2 rounded-full shrink-0 ${
+                                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                                     isAugusto ? "bg-blue-400" : "bg-rose-400"
                                   }`}
                                 />
@@ -2744,129 +2813,160 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                                   </span>
                                   <span className="text-[10px] text-zinc-400 font-mono tabular-nums block">
                                     Gastó ${Math.round(m.outOfPocketPaid).toLocaleString("es-AR")} de ${Math.round(m.committedAmount).toLocaleString("es-AR")}
+                                    {m.carriedOverAmount > 0
+                                      ? ` (incl. +$${Math.round(m.carriedOverAmount).toLocaleString("es-AR")} ant.)`
+                                      : ""}
                                   </span>
                                 </div>
                               </div>
-                              <span
-                                className={`text-sm font-extrabold font-mono tabular-nums shrink-0 ${
-                                  m.toLiquidateToFCI > 0 ? "text-emerald-300" : "text-zinc-500"
-                                }`}
-                              >
-                                ${Math.round(m.toLiquidateToFCI).toLocaleString("es-AR")}
+                              <div className="text-right shrink-0">
+                                <span className="text-[9px] uppercase font-bold text-zinc-400 block">
+                                  Remanente
+                                </span>
+                                <span
+                                  className={`text-base font-extrabold font-mono tabular-nums ${
+                                    hasRem ? "text-white" : "text-zinc-500"
+                                  }`}
+                                >
+                                  ${Math.round(m.toLiquidateToFCI).toLocaleString("es-AR")}
+                                </span>
+                              </div>
+                            </div>
+
+                            {hasRem ? (
+                              <div className="grid grid-cols-2 gap-1.5 bg-black/35 p-1 rounded-xl border border-white/[0.06]">
+                                <button
+                                  type="button"
+                                  disabled={!canInvestToFCI}
+                                  onClick={() => {
+                                    triggerHaptic(8);
+                                    setMemberCloseActions((prev) => ({
+                                      ...prev,
+                                      [m.userId]: "INVEST_FCI",
+                                    }));
+                                  }}
+                                  className={`py-2 px-2.5 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    memberAction === "INVEST_FCI"
+                                      ? "bg-emerald-600 text-white shadow-sm"
+                                      : "text-zinc-400 hover:text-zinc-200"
+                                  }`}
+                                >
+                                  <PiggyBank className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Liquidar al FCI</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    triggerHaptic(8);
+                                    setMemberCloseActions((prev) => ({
+                                      ...prev,
+                                      [m.userId]: "CARRY_OVER",
+                                    }));
+                                  }}
+                                  className={`py-2 px-2.5 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                                    memberAction === "CARRY_OVER"
+                                      ? "bg-blue-600 text-white shadow-sm"
+                                      : "text-zinc-400 hover:text-zinc-200"
+                                  }`}
+                                >
+                                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Pasar a {nextMonthName}</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="text-[11px] text-zinc-400 italic px-1">
+                                Sin remanente libre para liquidar o arrastrar.
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {/* Si hubiera saldo legado de cierres previos sin dueño individual */}
+                      {closeBreakdown.fromPreviousCarryOver > 0 && (
+                        <div className="rounded-2xl p-3.5 border border-white/[0.1] bg-white/[0.03] space-y-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-bold text-zinc-200">Saldo acumulado previo sin asignar</span>
+                            <span className="font-extrabold text-blue-300 font-mono tabular-nums">
+                              ${Math.round(closeBreakdown.fromPreviousCarryOver).toLocaleString("es-AR")}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5 bg-black/35 p-1 rounded-xl border border-white/[0.06]">
+                            <button
+                              type="button"
+                              disabled={!canInvestToFCI}
+                              onClick={() => setLegacyCarryOverAction("INVEST_FCI")}
+                              className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-40 ${
+                                effectiveLegacyAction === "INVEST_FCI"
+                                  ? "bg-emerald-600 text-white"
+                                  : "text-zinc-400 hover:text-zinc-200"
+                              }`}
+                            >
+                              Al FCI
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setLegacyCarryOverAction("CARRY_OVER")}
+                              className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                effectiveLegacyAction === "CARRY_OVER"
+                                  ? "bg-blue-600 text-white"
+                                  : "text-zinc-400 hover:text-zinc-200"
+                              }`}
+                            >
+                              Pasar a {nextMonthName}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Resumen dinámico del resultado del cierre */}
+                      <div className="bg-zinc-900/70 border border-white/[0.1] rounded-2xl p-3.5 space-y-2 text-xs">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block">
+                          Resumen del cierre
+                        </span>
+
+                        {totalToFCI > 0 && (
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="text-emerald-300 font-semibold block">
+                                Liquidación al FCI
+                              </span>
+                              <span className="text-[10px] text-zinc-400">
+                                {fciSummary
+                                  .map(
+                                    (f) =>
+                                      `${f.name}: $${Math.round(f.amount).toLocaleString("es-AR")}`
+                                  )
+                                  .join(" • ")}
                               </span>
                             </div>
-                          );
-                        })}
-
-                        {closeBreakdown.fromPreviousCarryOver > 0 && (
-                          <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-blue-500/10 border border-blue-500/20 text-[11px]">
-                            <span className="text-blue-200 font-medium">
-                              Saldo acumulado mes anterior sin usar
+                            <span className="font-extrabold text-emerald-400 font-mono tabular-nums shrink-0">
+                              ${Math.round(totalToFCI).toLocaleString("es-AR")}
                             </span>
-                            <span className="font-bold text-blue-300 font-mono tabular-nums">
-                              ${Math.round(closeBreakdown.fromPreviousCarryOver).toLocaleString("es-AR")}
+                          </div>
+                        )}
+
+                        {totalCarryOver > 0 && (
+                          <div className="flex items-start justify-between gap-2 pt-1.5 border-t border-white/[0.06] first:border-0 first:pt-0">
+                            <div>
+                              <span className="text-blue-300 font-semibold block">
+                                Disponible extra en {nextMonthName} (100%, sin regla del {hogarPct}%)
+                              </span>
+                              <span className="text-[10px] text-zinc-400">
+                                {carryOverSummary
+                                  .map(
+                                    (c) =>
+                                      `${c.name}: +$${Math.round(c.amount).toLocaleString("es-AR")}`
+                                  )
+                                  .join(" • ")}
+                              </span>
+                            </div>
+                            <span className="font-extrabold text-blue-300 font-mono tabular-nums shrink-0">
+                              +${Math.round(totalCarryOver).toLocaleString("es-AR")}
                             </span>
                           </div>
                         )}
                       </div>
-                    </div>
-                  )}
-
-                  {/* Aviso de compensación entre integrantes si uno se excedió de su 60% */}
-                  {closeBreakdown.compensation && (
-                    <div className="bg-amber-950/35 border border-amber-500/30 rounded-2xl p-3.5 text-xs text-amber-100 flex items-start gap-2.5">
-                      <ArrowLeftRight className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                      <p className="leading-relaxed">
-                        <strong className="text-white">{closeBreakdown.compensation.fromName}</strong> debe compensar{" "}
-                        <strong className="text-amber-300 font-mono tabular-nums">
-                          ${Math.round(closeBreakdown.compensation.amount).toLocaleString("es-AR")}
-                        </strong>{" "}
-                        a <strong className="text-white">{closeBreakdown.compensation.toName}</strong> por haber superado su aporte del {hogarPct}%.
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Selector de destino del remanente */}
-                  {poolSummary.remainingPool > 0 ? (
-                    <div className="space-y-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block px-1">
-                        ¿Qué destino le damos al remanente?
-                      </span>
-
-                      {/* Opción 1: Liquidar al Fondo de Inversión (FCI) */}
-                      <button
-                        type="button"
-                        disabled={!canInvestToFCI}
-                        onClick={() => {
-                          triggerHaptic(8);
-                          setCloseSurplusAction("INVEST_FCI");
-                        }}
-                        className={`w-full text-left p-3.5 rounded-2xl border transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                          effectiveSurplusAction === "INVEST_FCI"
-                            ? "bg-emerald-500/15 border-emerald-400/50 shadow-md shadow-emerald-950/30"
-                            : "bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.06]"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-white flex items-center gap-2">
-                            <span
-                              className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                                effectiveSurplusAction === "INVEST_FCI"
-                                  ? "border-emerald-400 bg-emerald-500"
-                                  : "border-zinc-500"
-                              }`}
-                            >
-                              {effectiveSurplusAction === "INVEST_FCI" && (
-                                <Check className="w-2.5 h-2.5 text-zinc-950 stroke-[3]" />
-                              )}
-                            </span>
-                            Liquidar al Fondo de Inversión (FCI)
-                          </span>
-                          <span className="text-xs font-bold text-emerald-300 font-mono tabular-nums">
-                            ${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-zinc-300 mt-1.5 pl-6 leading-relaxed">
-                          Registra el aporte en el FCI con el detalle de cada uno. {nextMonthName} arrancará solo con el {hogarPct}% de los sueldos nuevos.
-                        </p>
-                      </button>
-
-                      {/* Opción 2: Pasar como saldo disponible acumulativo al siguiente mes */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerHaptic(8);
-                          setCloseSurplusAction("CARRY_OVER");
-                        }}
-                        className={`w-full text-left p-3.5 rounded-2xl border transition cursor-pointer ${
-                          effectiveSurplusAction === "CARRY_OVER"
-                            ? "bg-blue-500/15 border-blue-400/50 shadow-md shadow-blue-950/30"
-                            : "bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.06]"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-white flex items-center gap-2">
-                            <span
-                              className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                                effectiveSurplusAction === "CARRY_OVER"
-                                  ? "border-blue-400 bg-blue-500"
-                                  : "border-zinc-500"
-                              }`}
-                            >
-                              {effectiveSurplusAction === "CARRY_OVER" && (
-                                <Check className="w-2.5 h-2.5 text-zinc-950 stroke-[3]" />
-                              )}
-                            </span>
-                            Pasar disponible a {nextMonthName} (Acumulativo)
-                          </span>
-                          <span className="text-xs font-bold text-blue-300 font-mono tabular-nums">
-                            +${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-zinc-300 mt-1.5 pl-6 leading-relaxed">
-                          Se suma al <strong className="text-white">100%</strong> como disponible extra sobre el {hogarPct}% de los sueldos de {nextMonthName} {nextMonthYear} (sin aplicar la regla del {hogarPct}%).
-                        </p>
-                      </button>
                     </div>
                   ) : (
                     <div className="bg-zinc-900/60 border border-white/[0.08] rounded-2xl p-4 text-xs text-zinc-300 flex items-start gap-3">
@@ -2884,9 +2984,9 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                     onClick={handleCloseMonth}
                     disabled={isProcessingClose}
                     className={`w-full py-3.5 rounded-2xl disabled:opacity-50 text-white font-bold text-xs shadow-lg flex items-center justify-center gap-2 active:scale-[0.98] transition border cursor-pointer ${
-                      poolSummary.remainingPool > 0 && effectiveSurplusAction === "INVEST_FCI"
+                      totalToFCI > 0 && totalCarryOver === 0
                         ? "bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/30 border-emerald-400/20"
-                        : poolSummary.remainingPool > 0 && effectiveSurplusAction === "CARRY_OVER"
+                        : totalCarryOver > 0 && totalToFCI === 0
                         ? "bg-blue-600 hover:bg-blue-500 shadow-blue-600/30 border-blue-400/20"
                         : "bg-amber-600 hover:bg-amber-500 shadow-amber-600/30 border-amber-400/20"
                     }`}
@@ -2895,10 +2995,6 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                     <span>
                       {isProcessingClose
                         ? "Cerrando período..."
-                        : poolSummary.remainingPool > 0 && effectiveSurplusAction === "INVEST_FCI"
-                        ? `Cerrar ${monthLabel} y Liquidar al FCI`
-                        : poolSummary.remainingPool > 0 && effectiveSurplusAction === "CARRY_OVER"
-                        ? `Cerrar ${monthLabel} y Pasar a ${nextMonthName}`
                         : `Confirmar Cierre de ${monthLabel}`}
                     </span>
                   </button>

@@ -31,6 +31,8 @@ interface ExpenseItem {
 interface MemberBalanceItem {
   userId?: string;
   name: string;
+  salaryCommitted?: number;
+  carriedOverAmount?: number;
   outOfPocketPaid: number;
   committedAmount: number;
 }
@@ -354,11 +356,23 @@ export function MonthlyAnalyticsView({
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono tabular-nums">
-                        <span className="font-sans">Total ({contributionPct}%)</span>
+                        <span className="font-sans">
+                          {(member.carriedOverAmount ?? 0) > 0
+                            ? `Total (${contributionPct}% + ant.)`
+                            : `Total (${contributionPct}%)`}
+                        </span>
                         <span className="text-zinc-300">
                           ${Math.round(member.committedAmount).toLocaleString("es-AR")}
                         </span>
                       </div>
+                      {(member.carriedOverAmount ?? 0) > 0 && (
+                        <div className="flex items-center justify-between text-[10px] text-blue-300 font-mono tabular-nums">
+                          <span className="font-sans">Incl. mes ant.</span>
+                          <span className="font-semibold">
+                            +${Math.round(member.carriedOverAmount ?? 0).toLocaleString("es-AR")}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );

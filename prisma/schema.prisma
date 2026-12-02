@@ -63,15 +63,16 @@ model MonthlyPeriod {
 }
 
 model Income {
-  id               String        @id @default(cuid())
-  amount           Float         // Sueldo neto mensual percibido
-  contributionPct  Float         @default(0.60) // 60%
-  targetPoolAmount Float         // amount * contributionPct
-  userId           String
-  user             User          @relation(fields: [userId], references: [id])
-  periodId         String
-  period           MonthlyPeriod @relation(fields: [periodId], references: [id])
-  createdAt        DateTime      @default(now())
+  id                String        @id @default(cuid())
+  amount            Float         // Sueldo neto mensual percibido
+  contributionPct   Float         @default(0.60) // 60%
+  targetPoolAmount  Float         // amount * contributionPct
+  carriedOverAmount Float         @default(0) // Saldo remanente arrastrado del mes anterior para esta persona (100% disp.)
+  userId            String
+  user              User          @relation(fields: [userId], references: [id])
+  periodId          String
+  period            MonthlyPeriod @relation(fields: [periodId], references: [id])
+  createdAt         DateTime      @default(now())
 
   @@unique([userId, periodId])
 }

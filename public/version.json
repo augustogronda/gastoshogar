@@ -1,7 +1,7 @@
 {
-  "version": "1.29.2",
-  "build": 2026111605,
-  "releasedAt": "2026-11-16T19:12:00Z",
-  "title": "Actualización y visualización automática inmediata al agregar planes de cuotas",
-  "description": "Auto-imputación en períodos abiertos, sincronización reactiva inmediata sin recargar pantalla al crear, editar, archivar o eliminar planes de cuotas en Hogar y Personal."
+  "version": "1.30.0",
+  "build": 2026120201,
+  "releasedAt": "2026-12-02T15:40:00Z",
+  "title": "Cierre de mes individual por persona y remanentes en Análisis",
+  "description": "Selección independiente por persona al cerrar el mes (liquidar al FCI o pasar como disponible acumulativo al 100% al mes siguiente), remanente por persona en primer plano en Análisis y corrección visual en pantalla inicial."
 }
