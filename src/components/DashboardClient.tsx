@@ -71,6 +71,7 @@ import {
   batchMoveExpensesAction,
 } from "@/app/actions";
 import { hasReviewFlag } from "@/lib/expense-review";
+import { calculateMonthCloseBreakdown } from "@/lib/finance-engine";
 
 interface ExpenseItem {
   id: string;
@@ -280,6 +281,7 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
   const [isSalaryModalOpen, setIsSalaryModalOpen] = useState(false);
   const [isFCIModalOpen, setIsFCIModalOpen] = useState(false);
   const [isCloseModalOpen, setIsCloseModalOpen] = useState(false);
+  const [closeSurplusAction, setCloseSurplusAction] = useState<"INVEST_FCI" | "CARRY_OVER">("INVEST_FCI");
   const [isProcessingClose, setIsProcessingClose] = useState(false);
   const [selectedExpense, setSelectedExpense] = useState<EditableExpense | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
@@ -700,9 +702,50 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
   const handleCloseMonth = async () => {
     setIsProcessingClose(true);
     try {
-      await closeMonthAction(period.id);
+      const actionToRun: "INVEST_FCI" | "CARRY_OVER" =
+        poolSummary.remainingPool > 0 &&
+        closeSurplusAction === "INVEST_FCI" &&
+        !!investmentFund?.id &&
+        !period.investmentTransfer
+          ? "INVEST_FCI"
+          : "CARRY_OVER";
+
+      const result = await closeMonthAction(period.id, {
+        surplusAction: actionToRun,
+        fundId: investmentFund?.id,
+      });
+
+      // Invalidar caché del mes actual y siguiente para reflejar el nuevo saldo acumulado o FCI
+      const currentKey = `${currentYear}-${currentMonth}`;
+      const nextKey = `${nextMonthYear}-${nextMonthNumber}`;
+      dataCacheRef.current.delete(currentKey);
+      dataCacheRef.current.delete(nextKey);
+      try {
+        localStorage.removeItem("gastoshogar_months_cache");
+      } catch {}
+
+      const freshData = await getDashboardData(currentYear, currentMonth);
+      if (freshData) {
+        setDashboardData(freshData);
+        dataCacheRef.current.set(currentKey, freshData);
+      }
+
       setIsCloseModalOpen(false);
-      showToast(`Mes de ${monthLabel} cerrado con éxito`, "success");
+      router.refresh();
+
+      if (result.investedNow > 0) {
+        showToast(
+          `${monthLabel} cerrado • $${Math.round(result.investedNow).toLocaleString("es-AR")} liquidados al FCI`,
+          "success"
+        );
+      } else if (result.carryOverForNextMonth > 0) {
+        showToast(
+          `${monthLabel} cerrado • +$${Math.round(result.carryOverForNextMonth).toLocaleString("es-AR")} acumulados para ${nextMonthName}`,
+          "success"
+        );
+      } else {
+        showToast(`Mes de ${monthLabel} cerrado con éxito`, "success");
+      }
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : "Error al cerrar el mes", "error");
     } finally {
@@ -943,6 +986,19 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
       setIsProcessingClose(true);
       try {
         await reopenMonthAction(period.id);
+        const currentKey = `${currentYear}-${currentMonth}`;
+        const nextKey = `${nextMonthYear}-${nextMonthNumber}`;
+        dataCacheRef.current.delete(currentKey);
+        dataCacheRef.current.delete(nextKey);
+        try {
+          localStorage.removeItem("gastoshogar_months_cache");
+        } catch {}
+        const freshData = await getDashboardData(currentYear, currentMonth);
+        if (freshData) {
+          setDashboardData(freshData);
+          dataCacheRef.current.set(currentKey, freshData);
+        }
+        router.refresh();
         showToast(`Mes de ${monthLabel} reabierto`, "success");
       } catch (err: unknown) {
         showToast(err instanceof Error ? err.message : "Error al reabrir el mes", "error");
@@ -1751,11 +1807,11 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                   {/* Sub-desglose si hay saldo arrastrado, invertido o retiros del FCI */}
                   {(poolSummary.carriedOverBalance > 0 ||
                     poolSummary.investedInFCI > 0 ||
-                    (poolSummary.fciWithdrawnToPool && poolSummary.fciWithdrawnToPool > 0)) && (
+                    (poolSummary.fciWithdrawnToPool ?? 0) > 0) && (
                     <div className="flex flex-wrap items-center gap-1.5 mb-3 text-[10px] font-medium">
                       {poolSummary.carriedOverBalance > 0 && (
                         <span className="px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-300 border border-blue-500/20 font-mono tabular-nums">
-                          +${Math.round(poolSummary.carriedOverBalance).toLocaleString("es-AR")} mes anterior
+                          +${Math.round(poolSummary.carriedOverBalance).toLocaleString("es-AR")} mes anterior (100% disp.)
                         </span>
                       )}
                       {!!poolSummary.fciWithdrawnToPool && poolSummary.fciWithdrawnToPool > 0 && (
@@ -2575,112 +2631,290 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
 
       {/* Modal de Confirmación de Cierre Mensual */}
       {isCloseModalOpen && mounted && createPortal(
-        <div
-          className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
-          style={{ minHeight: "100vh", minWidth: "100vw" }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setIsCloseModalOpen(false);
-          }}
-        >
-          <div className="w-full max-w-md super-card rounded-3xl p-6 shadow-2xl flex flex-col max-h-[90vh] overflow-y-auto no-scrollbar">
-            <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                  <Lock className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-base font-bold text-white tracking-tight">Cierre Mensual</h2>
-                  <p className="text-xs text-zinc-400">{monthLabel} {currentYear}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsCloseModalOpen(false)}
-                className="p-1.5 rounded-full text-zinc-400 hover:text-white bg-white/[0.05] hover:bg-white/[0.1] active:scale-95 transition cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+        (() => {
+          const closeBreakdown = calculateMonthCloseBreakdown(poolSummary);
+          const canInvestToFCI = !!investmentFund?.id && !period.investmentTransfer && poolSummary.remainingPool > 0;
+          const effectiveSurplusAction: "INVEST_FCI" | "CARRY_OVER" =
+            closeSurplusAction === "INVEST_FCI" && canInvestToFCI ? "INVEST_FCI" : "CARRY_OVER";
 
-            {/* Resumen del Período */}
-            <div className="mt-4 space-y-3">
-              <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-4 space-y-2.5">
-                <div className="flex justify-between items-center text-xs">
-                  <span className="text-zinc-400 font-medium">Presupuesto Disponible:</span>
-                  <span className="font-bold text-white font-mono tabular-nums">
-                    ${Math.round(poolSummary.totalAvailablePool).toLocaleString("es-AR")}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center text-xs">
-                  <span className="text-zinc-400 font-medium">Total Gastos Imputados:</span>
-                  <span className="font-bold text-rose-300 font-mono tabular-nums">
-                    -${Math.round(poolSummary.totalExpenses).toLocaleString("es-AR")}
-                  </span>
-                </div>
-                {poolSummary.investedInFCI > 0 && (
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="text-zinc-400 font-medium">Invertido en FCI:</span>
-                    <span className="font-bold text-emerald-400 font-mono tabular-nums">
-                      -${Math.round(poolSummary.investedInFCI).toLocaleString("es-AR")}
-                    </span>
+          return (
+            <div
+              className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+              style={{ minHeight: "100vh", minWidth: "100vw" }}
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setIsCloseModalOpen(false);
+              }}
+            >
+              <div className="w-full max-w-md super-card rounded-3xl p-6 shadow-2xl flex flex-col max-h-[90vh] overflow-y-auto no-scrollbar">
+                <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                      <Lock className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-bold text-white tracking-tight">Cierre Mensual</h2>
+                      <p className="text-xs text-zinc-400">{monthLabel} {currentYear}</p>
+                    </div>
                   </div>
-                )}
-                <div className="border-t border-white/[0.08] pt-2 flex justify-between items-center">
-                  <span className="text-xs font-bold text-zinc-200">Remanente no invertido:</span>
-                  <span className="text-base font-extrabold text-white font-mono tabular-nums">
-                    ${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}
-                  </span>
+                  <button
+                    onClick={() => setIsCloseModalOpen(false)}
+                    className="p-1.5 rounded-full text-zinc-400 hover:text-white bg-white/[0.05] hover:bg-white/[0.1] active:scale-95 transition cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-              </div>
 
-              {/* Explicación del Traspaso de Saldo */}
-              {poolSummary.remainingPool > 0 ? (
-                <div className="bg-blue-950/40 border border-blue-500/30 rounded-2xl p-4 text-xs text-blue-100 flex items-start gap-3 shadow-sm">
-                  <Sparkles className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <span className="font-bold text-blue-300 block">Pase automático de saldo</span>
-                    <p className="text-zinc-200 leading-relaxed">
-                      El saldo remanente de{" "}
-                      <strong className="text-white font-mono tabular-nums">
+                {/* Resumen del Período */}
+                <div className="mt-4 space-y-3">
+                  <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-4 space-y-2">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-zinc-400 font-medium">Aportes de Sueldos ({hogarPct}%):</span>
+                      <span className="font-bold text-white font-mono tabular-nums">
+                        ${Math.round(poolSummary.salaryPool).toLocaleString("es-AR")}
+                      </span>
+                    </div>
+                    {poolSummary.carriedOverBalance > 0 && (
+                      <div className="flex justify-between items-center text-xs">
+                        <span className="text-blue-300 font-medium">Saldo acumulado mes anterior (100%):</span>
+                        <span className="font-bold text-blue-300 font-mono tabular-nums">
+                          +${Math.round(poolSummary.carriedOverBalance).toLocaleString("es-AR")}
+                        </span>
+                      </div>
+                    )}
+                    {(poolSummary.fciWithdrawnToPool ?? 0) > 0 && (
+                      <div className="flex justify-between items-center text-xs">
+                        <span className="text-amber-300 font-medium">Retiro de FCI inyectado:</span>
+                        <span className="font-bold text-amber-300 font-mono tabular-nums">
+                          +${Math.round(poolSummary.fciWithdrawnToPool ?? 0).toLocaleString("es-AR")}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-zinc-400 font-medium">Total Gastos Imputados:</span>
+                      <span className="font-bold text-rose-300 font-mono tabular-nums">
+                        -${Math.round(poolSummary.totalExpenses).toLocaleString("es-AR")}
+                      </span>
+                    </div>
+                    {poolSummary.investedInFCI > 0 && (
+                      <div className="flex justify-between items-center text-xs">
+                        <span className="text-zinc-400 font-medium">Ya invertido en FCI:</span>
+                        <span className="font-bold text-emerald-400 font-mono tabular-nums">
+                          -${Math.round(poolSummary.investedInFCI).toLocaleString("es-AR")}
+                        </span>
+                      </div>
+                    )}
+                    <div className="border-t border-white/[0.08] pt-2 flex justify-between items-center">
+                      <span className="text-xs font-bold text-zinc-200">Remanente del mes:</span>
+                      <span className="text-base font-extrabold text-emerald-400 font-mono tabular-nums">
                         ${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}
-                      </strong>{" "}
-                      se trasladará automáticamente como saldo disponible inicial a{" "}
-                      <strong className="text-blue-300">{nextMonthName} {nextMonthYear}</strong>.
-                    </p>
+                      </span>
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <div className="bg-zinc-900/60 border border-white/[0.08] rounded-2xl p-4 text-xs text-zinc-300 flex items-start gap-3">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                  <p className="leading-relaxed">
-                    No hay remanente libre para trasladar. Todo el presupuesto fue consumido o invertido en el FCI. {nextMonthName} iniciará con sueldos nuevos.
-                  </p>
-                </div>
-              )}
-            </div>
 
-            {/* Botones de Acción */}
-            <div className="mt-5 space-y-2">
-              <button
-                onClick={handleCloseMonth}
-                disabled={isProcessingClose}
-                className="w-full py-3.5 rounded-2xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-amber-600/30 flex items-center justify-center gap-2 active:scale-[0.98] transition border border-amber-400/20 cursor-pointer"
-              >
-                <Lock className="w-4 h-4" />
-                <span>
-                  {isProcessingClose ? "Cerrando período..." : `Confirmar Cierre de ${monthLabel}`}
-                </span>
-              </button>
+                  {/* Liquidación por Persona al Fondo de Inversión */}
+                  {poolSummary.remainingPool > 0 && closeBreakdown.members.length > 0 && (
+                    <div className="bg-emerald-950/25 border border-emerald-500/25 rounded-2xl p-4 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                          <PiggyBank className="w-3.5 h-3.5" />
+                          A liquidar al FCI por persona
+                        </span>
+                        <span className="text-[10px] text-zinc-400 font-mono">
+                          Total ${Math.round(closeBreakdown.totalToLiquidate).toLocaleString("es-AR")}
+                        </span>
+                      </div>
 
-              <button
-                onClick={() => setIsCloseModalOpen(false)}
-                disabled={isProcessingClose}
-                className="w-full py-3 rounded-2xl bg-white/[0.05] hover:bg-white/[0.08] text-zinc-300 font-medium text-xs active:scale-[0.98] transition cursor-pointer"
-              >
-                Cancelar
-              </button>
+                      <div className="space-y-1.5">
+                        {closeBreakdown.members.map((m, idx) => {
+                          const isAugusto = m.name.toLowerCase().includes("augusto") || idx === 0;
+                          return (
+                            <div
+                              key={m.userId || m.name}
+                              className="flex items-center justify-between px-3 py-2 rounded-xl bg-black/25 border border-white/[0.06]"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${
+                                    isAugusto ? "bg-blue-400" : "bg-rose-400"
+                                  }`}
+                                />
+                                <div className="min-w-0">
+                                  <span className="text-xs font-bold text-white block truncate">
+                                    {m.name}
+                                  </span>
+                                  <span className="text-[10px] text-zinc-400 font-mono tabular-nums block">
+                                    Gastó ${Math.round(m.outOfPocketPaid).toLocaleString("es-AR")} de ${Math.round(m.committedAmount).toLocaleString("es-AR")}
+                                  </span>
+                                </div>
+                              </div>
+                              <span
+                                className={`text-sm font-extrabold font-mono tabular-nums shrink-0 ${
+                                  m.toLiquidateToFCI > 0 ? "text-emerald-300" : "text-zinc-500"
+                                }`}
+                              >
+                                ${Math.round(m.toLiquidateToFCI).toLocaleString("es-AR")}
+                              </span>
+                            </div>
+                          );
+                        })}
+
+                        {closeBreakdown.fromPreviousCarryOver > 0 && (
+                          <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-blue-500/10 border border-blue-500/20 text-[11px]">
+                            <span className="text-blue-200 font-medium">
+                              Saldo acumulado mes anterior sin usar
+                            </span>
+                            <span className="font-bold text-blue-300 font-mono tabular-nums">
+                              ${Math.round(closeBreakdown.fromPreviousCarryOver).toLocaleString("es-AR")}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Aviso de compensación entre integrantes si uno se excedió de su 60% */}
+                  {closeBreakdown.compensation && (
+                    <div className="bg-amber-950/35 border border-amber-500/30 rounded-2xl p-3.5 text-xs text-amber-100 flex items-start gap-2.5">
+                      <ArrowLeftRight className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed">
+                        <strong className="text-white">{closeBreakdown.compensation.fromName}</strong> debe compensar{" "}
+                        <strong className="text-amber-300 font-mono tabular-nums">
+                          ${Math.round(closeBreakdown.compensation.amount).toLocaleString("es-AR")}
+                        </strong>{" "}
+                        a <strong className="text-white">{closeBreakdown.compensation.toName}</strong> por haber superado su aporte del {hogarPct}%.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Selector de destino del remanente */}
+                  {poolSummary.remainingPool > 0 ? (
+                    <div className="space-y-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block px-1">
+                        ¿Qué destino le damos al remanente?
+                      </span>
+
+                      {/* Opción 1: Liquidar al Fondo de Inversión (FCI) */}
+                      <button
+                        type="button"
+                        disabled={!canInvestToFCI}
+                        onClick={() => {
+                          triggerHaptic(8);
+                          setCloseSurplusAction("INVEST_FCI");
+                        }}
+                        className={`w-full text-left p-3.5 rounded-2xl border transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                          effectiveSurplusAction === "INVEST_FCI"
+                            ? "bg-emerald-500/15 border-emerald-400/50 shadow-md shadow-emerald-950/30"
+                            : "bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-white flex items-center gap-2">
+                            <span
+                              className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                                effectiveSurplusAction === "INVEST_FCI"
+                                  ? "border-emerald-400 bg-emerald-500"
+                                  : "border-zinc-500"
+                              }`}
+                            >
+                              {effectiveSurplusAction === "INVEST_FCI" && (
+                                <Check className="w-2.5 h-2.5 text-zinc-950 stroke-[3]" />
+                              )}
+                            </span>
+                            Liquidar al Fondo de Inversión (FCI)
+                          </span>
+                          <span className="text-xs font-bold text-emerald-300 font-mono tabular-nums">
+                            ${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-300 mt-1.5 pl-6 leading-relaxed">
+                          Registra el aporte en el FCI con el detalle de cada uno. {nextMonthName} arrancará solo con el {hogarPct}% de los sueldos nuevos.
+                        </p>
+                      </button>
+
+                      {/* Opción 2: Pasar como saldo disponible acumulativo al siguiente mes */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic(8);
+                          setCloseSurplusAction("CARRY_OVER");
+                        }}
+                        className={`w-full text-left p-3.5 rounded-2xl border transition cursor-pointer ${
+                          effectiveSurplusAction === "CARRY_OVER"
+                            ? "bg-blue-500/15 border-blue-400/50 shadow-md shadow-blue-950/30"
+                            : "bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-white flex items-center gap-2">
+                            <span
+                              className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                                effectiveSurplusAction === "CARRY_OVER"
+                                  ? "border-blue-400 bg-blue-500"
+                                  : "border-zinc-500"
+                              }`}
+                            >
+                              {effectiveSurplusAction === "CARRY_OVER" && (
+                                <Check className="w-2.5 h-2.5 text-zinc-950 stroke-[3]" />
+                              )}
+                            </span>
+                            Pasar disponible a {nextMonthName} (Acumulativo)
+                          </span>
+                          <span className="text-xs font-bold text-blue-300 font-mono tabular-nums">
+                            +${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-300 mt-1.5 pl-6 leading-relaxed">
+                          Se suma al <strong className="text-white">100%</strong> como disponible extra sobre el {hogarPct}% de los sueldos de {nextMonthName} {nextMonthYear} (sin aplicar la regla del {hogarPct}%).
+                        </p>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="bg-zinc-900/60 border border-white/[0.08] rounded-2xl p-4 text-xs text-zinc-300 flex items-start gap-3">
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed">
+                        No hay remanente libre para liquidar o trasladar. Todo el presupuesto fue consumido o invertido en el FCI. {nextMonthName} iniciará con sueldos nuevos.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Botones de Acción */}
+                <div className="mt-5 space-y-2">
+                  <button
+                    onClick={handleCloseMonth}
+                    disabled={isProcessingClose}
+                    className={`w-full py-3.5 rounded-2xl disabled:opacity-50 text-white font-bold text-xs shadow-lg flex items-center justify-center gap-2 active:scale-[0.98] transition border cursor-pointer ${
+                      poolSummary.remainingPool > 0 && effectiveSurplusAction === "INVEST_FCI"
+                        ? "bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/30 border-emerald-400/20"
+                        : poolSummary.remainingPool > 0 && effectiveSurplusAction === "CARRY_OVER"
+                        ? "bg-blue-600 hover:bg-blue-500 shadow-blue-600/30 border-blue-400/20"
+                        : "bg-amber-600 hover:bg-amber-500 shadow-amber-600/30 border-amber-400/20"
+                    }`}
+                  >
+                    <Lock className="w-4 h-4" />
+                    <span>
+                      {isProcessingClose
+                        ? "Cerrando período..."
+                        : poolSummary.remainingPool > 0 && effectiveSurplusAction === "INVEST_FCI"
+                        ? `Cerrar ${monthLabel} y Liquidar al FCI`
+                        : poolSummary.remainingPool > 0 && effectiveSurplusAction === "CARRY_OVER"
+                        ? `Cerrar ${monthLabel} y Pasar a ${nextMonthName}`
+                        : `Confirmar Cierre de ${monthLabel}`}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => setIsCloseModalOpen(false)}
+                    disabled={isProcessingClose}
+                    className="w-full py-3 rounded-2xl bg-white/[0.05] hover:bg-white/[0.08] text-zinc-300 font-medium text-xs active:scale-[0.98] transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>,
+          );
+        })(),
         document.body
       )}
 

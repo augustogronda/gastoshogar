@@ -831,15 +831,21 @@ export async function transferSurplusToFCIAction(periodId: string, fundId: strin
       incomes: true,
       expenses: true,
       investmentTransfer: true,
+      fciWithdrawals: true,
     },
   });
 
   if (!period) throw new Error("Período no encontrado");
   if (period.investmentTransfer) throw new Error("El remanente de este mes ya fue transferido");
 
+  const fciWithdrawnToPool = (period.fciWithdrawals || [])
+    .filter((w) => w.destination === "POOL_FUND")
+    .reduce((acc, w) => acc + w.amount, 0);
+
   const totalPool =
     period.incomes.reduce((acc, i) => acc + i.targetPoolAmount, 0) +
-    (period.carriedOverBalance || 0);
+    (period.carriedOverBalance || 0) +
+    fciWithdrawnToPool;
   const totalSpent = period.expenses.reduce((acc, e) => acc + e.amount, 0);
   const surplus = Math.max(0, totalPool - totalSpent);
 
@@ -1081,27 +1087,85 @@ export async function getYearPeriodsStatusAction(year: number) {
   return statusMap;
 }
 
-export async function closeMonthAction(periodId: string) {
+export async function closeMonthAction(
+  periodId: string,
+  options?: {
+    surplusAction?: "CARRY_OVER" | "INVEST_FCI";
+    fundId?: string;
+  }
+) {
   const period = await prisma.monthlyPeriod.findUnique({
     where: { id: periodId },
     include: {
       incomes: true,
       expenses: true,
       investmentTransfer: true,
+      fciWithdrawals: true,
+      household: {
+        include: {
+          users: true,
+          investments: true,
+        },
+      },
     },
   });
 
   if (!period) throw new Error("Período no encontrado");
 
-  // Calcular el remanente no invertido
-  const totalPool =
-    period.incomes.reduce((acc, i) => acc + i.targetPoolAmount, 0) +
-    (period.carriedOverBalance || 0);
+  const fciWithdrawnToPool = (period.fciWithdrawals || [])
+    .filter((w) => w.destination === "POOL_FUND")
+    .reduce((acc, w) => acc + w.amount, 0);
+
+  // Calcular el remanente no invertido (incluye saldo acumulado del mes anterior al 100%, sin aplicar 60%)
+  const salaryPool = period.incomes.reduce((acc, i) => acc + i.targetPoolAmount, 0);
+  const totalPool = salaryPool + (period.carriedOverBalance || 0) + fciWithdrawnToPool;
   const totalSpent = period.expenses.reduce((acc, e) => acc + e.amount, 0);
   const invested = period.investmentTransfer ? period.investmentTransfer.amount : 0;
 
-  // Si no se marcó como invertido, este saldo se pasa al mes siguiente
   const uninvestedSurplus = Math.max(0, totalPool - totalSpent - invested);
+  const surplusAction = options?.surplusAction ?? "CARRY_OVER";
+
+  let carryOverForNextMonth = 0;
+  let investedNow = 0;
+
+  if (surplusAction === "INVEST_FCI") {
+    if (uninvestedSurplus > 0 && !period.investmentTransfer) {
+      const targetFundId = options?.fundId || period.household.investments[0]?.id;
+      if (!targetFundId) {
+        throw new Error("No se encontró un Fondo Común de Inversión para liquidar el remanente.");
+      }
+
+      const [incA, incB] = period.incomes;
+      const ratioA = salaryPool > 0 && incA ? incA.targetPoolAmount / salaryPool : 0.5;
+      const ratioB = salaryPool > 0 && incB ? incB.targetPoolAmount / salaryPool : 0.5;
+
+      await prisma.investmentContribution.create({
+        data: {
+          fundId: targetFundId,
+          periodId,
+          amount: uninvestedSurplus,
+          userAQuota: uninvestedSurplus * ratioA,
+          userBQuota: uninvestedSurplus * ratioB,
+        },
+      });
+
+      await prisma.investmentFund.update({
+        where: { id: targetFundId },
+        data: {
+          currentValue: {
+            increment: uninvestedSurplus,
+          },
+        },
+      });
+
+      investedNow = uninvestedSurplus;
+    }
+    // Al liquidar al FCI, no se arrastra saldo al mes siguiente
+    carryOverForNextMonth = 0;
+  } else {
+    // Pasar como saldo disponible acumulativo al mes siguiente (sin aplicar regla del 60%)
+    carryOverForNextMonth = uninvestedSurplus;
+  }
 
   // Marcar período actual como cerrado
   await prisma.monthlyPeriod.update({
@@ -1132,7 +1196,7 @@ export async function closeMonthAction(periodId: string) {
     await prisma.monthlyPeriod.update({
       where: { id: nextPeriod.id },
       data: {
-        carriedOverBalance: uninvestedSurplus,
+        carriedOverBalance: carryOverForNextMonth,
       },
     });
   } else {
@@ -1142,7 +1206,7 @@ export async function closeMonthAction(periodId: string) {
         householdId: period.householdId,
         year: nextYear,
         month: nextMonth,
-        carriedOverBalance: uninvestedSurplus,
+        carriedOverBalance: carryOverForNextMonth,
         incomes: {
           create: period.incomes.map((i) => ({
             userId: i.userId,
@@ -1156,7 +1220,13 @@ export async function closeMonthAction(periodId: string) {
   }
 
   revalidatePath("/");
-  return { success: true, uninvestedSurplus };
+  return {
+    success: true,
+    uninvestedSurplus,
+    carryOverForNextMonth,
+    investedNow,
+    surplusAction,
+  };
 }
 
 export async function reopenMonthAction(periodId: string) {

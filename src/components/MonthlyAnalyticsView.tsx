@@ -270,17 +270,34 @@ export function MonthlyAnalyticsView({
         )}
       </div>
 
-      {/* Desembolsos de Bolsillo (Augusto & Agus) */}
+      {/* Remanente y Balance por Persona (Augusto & Agus) */}
       {memberBalances.length >= 2 && (() => {
         const memberAugusto = memberBalances.find((m) => m.name.toLowerCase().includes("augusto")) || memberBalances[0];
         const memberAgus = memberBalances.find((m) => !m.name.toLowerCase().includes("augusto")) || memberBalances[1];
+
+        const members = [
+          {
+            member: memberAugusto,
+            cardClass: "bg-blue-950/30 border-blue-500/30",
+            nameClass: "text-blue-300",
+            dotClass: "bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)]",
+            barClass: "bg-blue-500",
+          },
+          {
+            member: memberAgus,
+            cardClass: "bg-rose-950/30 border-rose-500/30",
+            nameClass: "text-rose-300",
+            dotClass: "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)]",
+            barClass: "bg-rose-500",
+          },
+        ];
 
         return (
           <div className="super-card rounded-3xl p-5">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5 text-rose-400" />
-                Desembolsos de Bolsillo
+                Remanente por Persona
               </h3>
               <span className="text-[10px] font-semibold text-zinc-400 px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.08]">
                 Aporte {contributionPct}% c/u
@@ -288,35 +305,64 @@ export function MonthlyAnalyticsView({
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <div className="bg-blue-950/30 border border-blue-500/30 rounded-2xl p-3.5 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-blue-300 truncate">
-                    {memberAugusto.name}
-                  </span>
-                  <span className="w-2 h-2 rounded-full bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)]" />
-                </div>
-                <span className="text-xl font-extrabold text-white block mt-1.5 font-mono tabular-nums">
-                  ${Math.round(memberAugusto.outOfPocketPaid).toLocaleString("es-AR")}
-                </span>
-                <span className="text-[10px] text-zinc-300 font-medium block mt-0.5 font-mono tabular-nums">
-                  Meta ({contributionPct}%): ${Math.round(memberAugusto.committedAmount).toLocaleString("es-AR")}
-                </span>
-              </div>
+              {members.map(({ member, cardClass, nameClass, dotClass, barClass }) => {
+                const remaining = member.committedAmount - member.outOfPocketPaid;
+                const isOverBudget = remaining < 0;
+                const spentPct =
+                  member.committedAmount > 0
+                    ? Math.min(100, Math.round((member.outOfPocketPaid / member.committedAmount) * 100))
+                    : 0;
 
-              <div className="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-3.5 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-rose-300 truncate">
-                    {memberAgus.name}
-                  </span>
-                  <span className="w-2 h-2 rounded-full bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)]" />
-                </div>
-                <span className="text-xl font-extrabold text-white block mt-1.5 font-mono tabular-nums">
-                  ${Math.round(memberAgus.outOfPocketPaid).toLocaleString("es-AR")}
-                </span>
-                <span className="text-[10px] text-zinc-300 font-medium block mt-0.5 font-mono tabular-nums">
-                  Meta ({contributionPct}%): ${Math.round(memberAgus.committedAmount).toLocaleString("es-AR")}
-                </span>
-              </div>
+                return (
+                  <div
+                    key={member.userId || member.name}
+                    className={`${cardClass} border rounded-2xl p-3.5 shadow-sm flex flex-col justify-between`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className={`text-xs font-bold ${nameClass} truncate`}>
+                          {member.name}
+                        </span>
+                        <span className={`w-2 h-2 rounded-full ${dotClass}`} />
+                      </div>
+
+                      <span className="text-[10px] font-medium text-zinc-400 block mt-1.5">
+                        {isOverBudget ? "Excedido de su meta" : "Remanente libre"}
+                      </span>
+                      <span
+                        className={`text-xl font-extrabold block mt-0.5 font-mono tabular-nums ${
+                          isOverBudget ? "text-amber-300" : "text-white"
+                        }`}
+                      >
+                        {isOverBudget ? "-" : ""}${Math.round(Math.abs(remaining)).toLocaleString("es-AR")}
+                      </span>
+                    </div>
+
+                    <div className="mt-2.5 pt-2 border-t border-white/[0.08] space-y-1">
+                      <div className="w-full bg-zinc-900/80 h-1.5 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            isOverBudget ? "bg-amber-400" : barClass
+                          }`}
+                          style={{ width: `${spentPct}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono tabular-nums">
+                        <span className="font-sans">Gastado</span>
+                        <span className="text-zinc-200 font-semibold">
+                          ${Math.round(member.outOfPocketPaid).toLocaleString("es-AR")}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono tabular-nums">
+                        <span className="font-sans">Total ({contributionPct}%)</span>
+                        <span className="text-zinc-300">
+                          ${Math.round(member.committedAmount).toLocaleString("es-AR")}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         );
