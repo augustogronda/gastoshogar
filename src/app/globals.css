@@ -41,7 +41,7 @@ html, body {
   -webkit-tap-highlight-color: transparent;
   user-select: none;
   -webkit-user-select: none;
-  overscroll-behavior-y: contain;
+  overscroll-behavior-y: none;
 }
 
 /* Evitar auto-zoom molesto en inputs en Safari iOS */
@@ -113,11 +113,16 @@ input, textarea, select {
    Solo para navegación flotante, sheets modales y banners superiores
    ========================================================================== */
 .super-nav {
-  background: rgba(16, 20, 30, 0.76);
+  background: rgba(16, 20, 30, 0.84);
   backdrop-filter: blur(32px) saturate(190%);
   -webkit-backdrop-filter: blur(32px) saturate(190%);
   border-top: 0.5px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.45);
+  transform: translate3d(0, 0, 0);
+  -webkit-transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform;
 }
 
 .apple-glass-sheet {

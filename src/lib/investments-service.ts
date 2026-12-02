@@ -38,7 +38,7 @@ let cachedCafciCatalog: { funds: CafciFundQuote[]; timestamp: number } | null = 
 const quoteCache = new Map<string, { quote: MarketQuote; timestamp: number }>();
 
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutos
-const CAFCI_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutos
+const CAFCI_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas (validez diaria para VCP de FCI)
 
 export const POPULAR_ARGENTINA_FCIS = [
   {
@@ -472,7 +472,7 @@ export async function getCafciCatalog(): Promise<CafciFundQuote[]> {
         const res = await fetch(
           `https://api.argentinadatos.com/v1/finanzas/fci/${ep.key}/ultimo`,
           {
-            next: { revalidate: 1800 },
+            next: { revalidate: 86400 }, // 24 horas (1 día)
             signal: AbortSignal.timeout(2800),
           }
         );
@@ -795,12 +795,34 @@ export async function hydrateInvestments(
 
   // Obtener cotizaciones de mercado en paralelo con tolerancia a fallas
   const quotesPromises = rawInvestments.map(async (inv) => {
-    // Si es un FCI, Plazo Fijo, Caución u otro activo de cotización manual, no consultar Yahoo Finance
+    const isFciAsset =
+      inv.assetType === "FCI" || inv.ticker.startsWith("FCI-");
+
+    // Para FCI con cuotapartes (quantity !== 1), actualizar VCP automáticamente desde CAFCI (cacheado 24h)
+    if (isFciAsset) {
+      if (inv.quantity > 0 && inv.quantity !== 1) {
+        const refPrice = inv.manualPrice || inv.buyPrice || undefined;
+        const fciQuote = await fetchFciQuote(inv.name || inv.ticker, refPrice);
+        if (fciQuote && fciQuote.recommendedVcp > 0) {
+          return {
+            id: inv.id,
+            quote: {
+              ticker: inv.ticker,
+              name: fciQuote.name,
+              price: fciQuote.recommendedVcp,
+              currency: fciQuote.currency,
+              lastUpdated: fciQuote.date || new Date().toISOString(),
+            } as MarketQuote,
+          };
+        }
+      }
+      return { id: inv.id, quote: null };
+    }
+
+    // Si es Plazo Fijo, ON u otro activo de cotización manual, no consultar Yahoo Finance
     const isManualAssetType =
-      inv.assetType === "FCI" ||
       inv.assetType === "PLAZO_FIJO" ||
       inv.assetType === "ON" ||
-      inv.ticker.startsWith("FCI-") ||
       inv.ticker.startsWith("PF-") ||
       inv.ticker.startsWith("ON-");
     if (isManualAssetType || (inv.manualPrice && inv.manualPrice > 0)) {

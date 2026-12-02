@@ -2320,12 +2320,14 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
     )}
   </main>
 
-      {/* Barra de Navegación Inferior Unificada (Apple HIG Liquid Glass Tab Bar) */}
-      <nav
-        aria-label="Navegación principal"
-        className="super-nav fixed bottom-0 left-0 right-0 z-30"
-        style={{ paddingBottom: "max(6px, env(safe-area-inset-bottom, 0px))" }}
-      >
+      {/* Barra de Navegación Inferior Unificada (Apple HIG Liquid Glass Tab Bar - Portal a body para fijeza absoluta en iOS) */}
+      {(() => {
+        const navBar = (
+          <nav
+            aria-label="Navegación principal"
+            className="super-nav fixed bottom-0 left-0 right-0 z-40 touch-none"
+            style={{ paddingBottom: "max(6px, env(safe-area-inset-bottom, 0px))" }}
+          >
         {spaceMode === "hogar" ? (
           <div
             className="w-full max-w-md mx-auto px-3"
@@ -2592,7 +2594,10 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
             </button>
           </div>
         )}
-      </nav>
+          </nav>
+        );
+        return mounted ? createPortal(navBar, document.body) : navBar;
+      })()}
       </>
     )}
 
@@ -3129,10 +3134,13 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
       />
 
       {/* Botón de Acción Rápida Flotante (+) en Hogar Compartido (Solo en Móvil) */}
-      {device === "mobile" && spaceMode === "hogar" && !isHogarSelectionMode && (activeTab === "hogar" || activeTab === "analisis") && (
+      {mounted && device === "mobile" && spaceMode === "hogar" && !isHogarSelectionMode && (activeTab === "hogar" || activeTab === "analisis") && createPortal(
         <div
           className="fixed left-0 right-0 z-40 pointer-events-none"
-          style={{ bottom: "calc(68px + max(8px, env(safe-area-inset-bottom, 0px)))" }}
+          style={{
+            bottom: "calc(68px + max(8px, env(safe-area-inset-bottom, 0px)))",
+            transform: "translate3d(0, 0, 0)",
+          }}
         >
           <div className="w-full max-w-md mx-auto px-4 flex justify-end">
             <button
@@ -3148,7 +3156,8 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
               <span>Nuevo Gasto</span>
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Diálogo de Confirmación Nativo Integrado (Hogar) */}

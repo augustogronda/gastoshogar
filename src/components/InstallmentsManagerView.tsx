@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import {
   CreditCard,
@@ -122,6 +123,20 @@ export function InstallmentsManagerView({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [isBatchApplying, setIsBatchApplying] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!isAddingNew) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isAddingNew]);
 
   const openCreateModal = () => {
     setEditingItem(null);
@@ -508,12 +523,23 @@ export function InstallmentsManagerView({
         )}
       </section>
 
-      {/* 2. Modal Flotante de Creación (iPhone Pro Optimized) */}
-      {isAddingNew && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in">
+      {/* 2. Modal Flotante de Creación (Portal a document.body para posicionamiento exacto en viewport) */}
+      {isAddingNew && mounted && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setEditingItem(null);
+              setIsAddingNew(false);
+            }
+          }}
+        >
           <form
+            data-sheet-scroll
             onSubmit={handleCreate}
-            className="w-full max-w-md super-card rounded-t-[32px] sm:rounded-3xl p-5 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto no-scrollbar border-t sm:border border-white/10"
+            className="w-full max-w-md super-card rounded-t-[32px] sm:rounded-3xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto no-scrollbar border-t sm:border border-white/10"
           >
             {/* Grabber visual para iOS */}
             <div className="w-10 h-1 bg-white/20 rounded-full mx-auto -mt-1 mb-2 sm:hidden" />
@@ -788,7 +814,8 @@ export function InstallmentsManagerView({
                 : "Guardar y Sumar al Mes"}
             </button>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 3. Cuotas que tocan pagar en este mes */}

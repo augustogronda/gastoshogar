@@ -1,7 +1,7 @@
 {
-  "version": "1.30.0",
-  "build": 2026120201,
-  "releasedAt": "2026-12-02T15:40:00Z",
-  "title": "Cierre de mes individual por persona y remanentes en Análisis",
-  "description": "Selección independiente por persona al cerrar el mes (liquidar al FCI o pasar como disponible acumulativo al 100% al mes siguiente), remanente por persona en primer plano en Análisis y corrección visual en pantalla inicial."
+  "version": "1.30.1",
+  "build": 2026120202,
+  "releasedAt": "2026-12-02T16:06:00Z",
+  "title": "FCI diario automático, barra inferior fija y modales de cuotas",
+  "description": "Actualización automática diaria (caché 24h) del valor de cuotaparte de FCIs al entrar en Inversiones, barra inferior anclada al viewport al scrollear y modales de nuevas cuotas/gastos fijos centrados vía portal."
 }

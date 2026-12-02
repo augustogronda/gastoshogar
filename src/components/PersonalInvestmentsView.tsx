@@ -184,6 +184,60 @@ export function PersonalInvestmentsView({
     setSummary(initialSummary || null);
   }, [initialInvestments, initialSummary]);
 
+  // Auto-actualizar valor de cuotaparte de FCIs abiertos al entrar a Inversiones (caché de 1 día en localStorage)
+  useEffect(() => {
+    const scopeKey = householdId
+      ? `shared_${householdId}`
+      : userId
+      ? `personal_${userId}`
+      : null;
+    if (!scopeKey) return;
+
+    const hasTrackableFci = (initialInvestments || []).some(
+      (inv) =>
+        (inv.assetType === "FCI" || inv.ticker.startsWith("FCI-")) &&
+        inv.quantity > 0 &&
+        inv.quantity !== 1
+    );
+    if (!hasTrackableFci) return;
+
+    const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+    const storageKey = `gastoshogar_fci_daily_sync_${scopeKey}`;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.timestamp && Date.now() - parsed.timestamp < ONE_DAY_MS) {
+          return; // Ya actualizado dentro de las últimas 24 horas
+        }
+      }
+    } catch {}
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = householdId
+          ? await refreshSharedInvestmentsAction(householdId)
+          : userId
+          ? await refreshPersonalInvestmentsAction(userId)
+          : null;
+        if (!cancelled && res) {
+          setInvestments(res.investments);
+          setSummary(res.summary);
+          try {
+            localStorage.setItem(storageKey, JSON.stringify({ timestamp: Date.now() }));
+          } catch {}
+        }
+      } catch (err) {
+        console.warn("Error en actualización diaria automática de FCI:", err);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [householdId, userId]);
+
   // Lista consolidada de bolsas disponibles (Predeterminadas + Guardadas + Vivas en BD)
   const availablePockets = resolveAllPockets(investments, customPockets);
 
@@ -401,6 +455,11 @@ export function PersonalInvestmentsView({
   const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
+      const scopeKey = householdId
+        ? `shared_${householdId}`
+        : userId
+        ? `personal_${userId}`
+        : null;
       if (householdId) {
         const res = await refreshSharedInvestmentsAction(householdId);
         setInvestments(res.investments);
@@ -409,6 +468,14 @@ export function PersonalInvestmentsView({
         const res = await refreshPersonalInvestmentsAction(userId);
         setInvestments(res.investments);
         setSummary(res.summary);
+      }
+      if (scopeKey) {
+        try {
+          localStorage.setItem(
+            `gastoshogar_fci_daily_sync_${scopeKey}`,
+            JSON.stringify({ timestamp: Date.now() })
+          );
+        } catch {}
       }
     } catch (err) {
       console.error("Error refreshing investments:", err);
