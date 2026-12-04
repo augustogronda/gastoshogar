@@ -159,7 +159,24 @@ export async function getDashboardData(targetYear?: number, targetMonth?: number
   const investmentFundPromise = prisma.investmentFund.findFirst({
     where: { householdId: household.id },
     include: {
-      contributions: { orderBy: { investedAt: "desc" } },
+      contributions: {
+        orderBy: { investedAt: "desc" },
+        include: {
+          period: {
+            select: {
+              year: true,
+              month: true,
+              carriedOverBalance: true,
+              incomes: {
+                select: {
+                  targetPoolAmount: true,
+                  carriedOverAmount: true,
+                },
+              },
+            },
+          },
+        },
+      },
       withdrawals: { orderBy: { withdrawnAt: "desc" } },
     },
   });

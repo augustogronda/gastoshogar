@@ -1,7 +1,7 @@
 {
-  "version": "1.32.1",
-  "build": 2026120403,
-  "releasedAt": "2026-12-04T00:51:00Z",
-  "title": "Remanente libre para invertir separado del mes en curso abierto",
-  "description": "El saldo disponible para asignar a inversiones ahora proviene exclusivamente del Remanente Libre acumulado de meses cerrados (descontando automáticamente al acreditar en una inversión existente), sin mezclar la proyección del mes abierto."
+  "version": "1.32.2",
+  "build": 2026120404,
+  "releasedAt": "2026-12-04T00:55:00Z",
+  "title": "Tasa de ahorro real en meses cerrados e historial con porcentajes mensuales",
+  "description": "Corrige el cálculo de ahorro en meses cerrados para que no quede en 0% al transferir o asignar el remanente a tus inversiones, y muestra en el historial de ahorro mensual el porcentaje ahorrado y participación de cada integrante por mes."
 }

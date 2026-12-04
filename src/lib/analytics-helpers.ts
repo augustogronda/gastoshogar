@@ -104,6 +104,7 @@ export function computeBudgetPaceMetric(params: {
   month: number; // 1..12
   remainingPool: number;
   totalAvailablePool: number;
+  totalSpent?: number;
   isClosed?: boolean;
 }): BudgetPaceMetric {
   const now = new Date();
@@ -125,15 +126,22 @@ export function computeBudgetPaceMetric(params: {
     };
   }
 
+  // En meses cerrados/pasados el ahorro real es (disponible - gastado),
+  // independiente de si el excedente ya se transfirió a FCI/BBVA o se puso en 0.
+  const actualSaved =
+    typeof params.totalSpent === "number"
+      ? params.totalAvailablePool - params.totalSpent
+      : params.remainingPool;
+
   const savingsPct =
     params.totalAvailablePool > 0
-      ? Math.round((params.remainingPool / params.totalAvailablePool) * 100)
+      ? Math.round((actualSaved / params.totalAvailablePool) * 100)
       : 0;
 
   return {
     mode: "savings",
     savingsPct,
-    remainingPool: params.remainingPool,
+    remainingPool: actualSaved,
   };
 }
 

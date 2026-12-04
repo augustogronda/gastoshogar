@@ -2536,28 +2536,66 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                   </div>
                 </div>
 
-                {/* Historial de Aportes al FCI */}
+                {/* Historial de Ahorro Mensual (con porcentajes guardados por mes) */}
                 <div className="super-card rounded-3xl p-4 sm:p-5">
-                  <h3 className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-3">
-                    Historial de Remanentes Invertidos
-                  </h3>
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+                      Historial de Ahorro Mensual
+                    </h3>
+                    <span className="text-[10px] text-zinc-500">
+                      % sobre fondo del mes
+                    </span>
+                  </div>
                   {!investmentFund?.contributions || investmentFund.contributions.length === 0 ? (
                     <p className="text-xs text-zinc-500 italic py-2">
-                      Aún no se han transferido remanentes al FCI.
+                      Aún no se han registrado ahorros mensuales cerrados.
                     </p>
                   ) : (
                     <div className="space-y-2.5">
-                      {investmentFund.contributions.map((c) => {
+                      {investmentFund.contributions.map((c: any) => {
                         const d = new Date(c.investedAt);
+                        const pYear = c.period?.year;
+                        const pMonth = c.period?.month;
+                        const label =
+                          pMonth && pYear
+                            ? `${MONTH_NAMES[pMonth - 1] || `Mes ${pMonth}`} ${pYear}`
+                            : `Cierre ${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+                        const periodPool = c.period
+                          ? (c.period.carriedOverBalance || 0) +
+                            (c.period.incomes || []).reduce(
+                              (acc: number, inc: any) =>
+                                acc + (inc.targetPoolAmount || 0) + (inc.carriedOverAmount || 0),
+                              0
+                            )
+                          : 0;
+                        const savedPct =
+                          periodPool > 0 ? Math.round((c.amount / periodPool) * 100) : null;
+                        const totalQuota = (c.userAQuota || 0) + (c.userBQuota || 0);
+                        const pctA =
+                          totalQuota > 0 ? Math.round(((c.userAQuota || 0) / totalQuota) * 100) : null;
+                        const pctB = pctA !== null ? 100 - pctA : null;
+
                         return (
                           <div
                             key={c.id}
-                            className="flex justify-between items-center text-xs py-2 border-b border-white/[0.06] last:border-0"
+                            className="flex justify-between items-center gap-2 text-xs py-2.5 border-b border-white/[0.06] last:border-0"
                           >
-                            <span className="text-zinc-300 font-medium">
-                              Traspaso {d.getDate()}/{d.getMonth() + 1}/{d.getFullYear()}
-                            </span>
-                            <span className="font-bold text-emerald-400 font-mono tabular-nums">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-zinc-200 font-semibold">{label}</span>
+                                {savedPct !== null && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 tabular-nums">
+                                    {savedPct}% ahorrado
+                                  </span>
+                                )}
+                              </div>
+                              {pctA !== null && pctB !== null && users.length >= 2 && (
+                                <span className="text-[10px] text-zinc-400 block mt-0.5 tabular-nums">
+                                  {users[0]?.name}: {pctA}% · {users[1]?.name}: {pctB}%
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-bold text-emerald-400 font-mono tabular-nums shrink-0">
                               +${Math.round(c.amount).toLocaleString("es-AR")}
                             </span>
                           </div>

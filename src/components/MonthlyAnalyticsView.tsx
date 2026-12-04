@@ -201,10 +201,16 @@ export function MonthlyAnalyticsView({
         month: resolvedMonth,
         remainingPool,
         totalAvailablePool,
+        totalSpent,
         isClosed,
       }),
-    [year, resolvedMonth, remainingPool, totalAvailablePool, isClosed]
+    [year, resolvedMonth, remainingPool, totalAvailablePool, totalSpent, isClosed]
   );
+
+  // Porcentaje real gastado (sin contar lo transferido a inversión como gasto)
+  const realSpendPct =
+    totalAvailablePool > 0 ? Math.round((totalSpent / totalAvailablePool) * 100) : Math.round(burnRatePct);
+  const netSaved = totalAvailablePool - totalSpent;
 
   const totalDeltaPct = comparison
     ? computeDeltaPct(totalSpent, comparison.prevTotalSpent)
@@ -241,7 +247,7 @@ export function MonthlyAnalyticsView({
               ${Math.round(totalSpent).toLocaleString("es-AR")}
             </span>
             <span className="text-[10px] text-zinc-400 font-medium block mt-0.5 tabular-nums">
-              {Math.round(burnRatePct)}% del fondo común ({contributionPct}%)
+              {realSpendPct}% del fondo común ({contributionPct}%)
             </span>
           </div>
 
@@ -282,7 +288,7 @@ export function MonthlyAnalyticsView({
                 </span>
                 <span className="text-[10px] text-zinc-400 font-medium block mt-0.5 font-mono tabular-nums">
                   {paceMetric.remainingPool >= 0
-                    ? `$${Math.round(paceMetric.remainingPool).toLocaleString("es-AR")} remanente`
+                    ? `$${Math.round(paceMetric.remainingPool).toLocaleString("es-AR")} ahorrados`
                     : `$${Math.round(Math.abs(paceMetric.remainingPool)).toLocaleString("es-AR")} excedido`}
                 </span>
               </>
@@ -296,13 +302,21 @@ export function MonthlyAnalyticsView({
           <div className="text-xs text-zinc-200 leading-relaxed">
             {totalSpent === 0 ? (
               <p>Todavía no hay gastos registrados este mes para generar métricas.</p>
-            ) : remainingPool > 0 ? (
+            ) : isClosed && netSaved > 0 ? (
+              <p>
+                <strong className="text-purple-300">¡Excelente cierre!</strong> Ahorraron{" "}
+                <span className="text-emerald-400 font-bold font-mono tabular-nums">
+                  ${Math.round(netSaved).toLocaleString("es-AR")}
+                </span>{" "}
+                ({Math.max(0, 100 - realSpendPct)}% del fondo común) en {monthName}.
+              </p>
+            ) : netSaved > 0 ? (
               <p>
                 <strong className="text-purple-300">¡Muy buen ritmo!</strong> Tienen un remanente proyectado de{" "}
                 <span className="text-emerald-400 font-bold font-mono tabular-nums">
-                  ${Math.round(remainingPool).toLocaleString("es-AR")}
+                  ${Math.round(netSaved).toLocaleString("es-AR")}
                 </span>{" "}
-                que podrán destinar al FCI al cerrar el mes.
+                que podrán destinar a inversión al cerrar el mes.
               </p>
             ) : (
               <p>

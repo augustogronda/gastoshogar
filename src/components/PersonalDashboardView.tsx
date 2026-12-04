@@ -888,9 +888,10 @@ export function PersonalDashboardView({
         month: currentMonth,
         remainingPool: remainingPersonalPool,
         totalAvailablePool: totalPersonalAvailable,
+        totalSpent: totalPersonalExpenses,
         isClosed,
       }),
-    [currentYear, currentMonth, remainingPersonalPool, totalPersonalAvailable, isClosed]
+    [currentYear, currentMonth, remainingPersonalPool, totalPersonalAvailable, totalPersonalExpenses, isClosed]
   );
 
   const personalTotalDeltaPct = personalComparison
