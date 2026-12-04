@@ -1592,17 +1592,19 @@ export function DesktopDashboard({
                       <div>
                         <div className="flex items-center gap-2 mb-1">
                           <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                            Fondo Común de Remanentes Mensuales
+                            Remanente Libre para Invertir
                           </span>
                           <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold">
-                            {investmentFund?.name || "FCI Ahorro Pareja"}
+                            Meses cerrados
                           </span>
                         </div>
                         <h2 className="text-2xl font-extrabold text-white font-mono tabular-nums">
                           ${Math.round(investmentFund?.currentValue || 0).toLocaleString("es-AR")}
                         </h2>
                         <p className="text-xs text-zinc-400 mt-1">
-                          Disponible de {monthLabel} para transferir: ${Math.round(Math.max(0, poolSummary.remainingPool)).toLocaleString("es-AR")} • Ya transferido en {monthLabel}: ${Math.round(poolSummary.investedInFCI || 0).toLocaleString("es-AR")}
+                          {isClosed
+                            ? `Cerrado en ${monthLabel} · Transferido: $${Math.round(poolSummary.investedInFCI || 0).toLocaleString("es-AR")}`
+                            : `${monthLabel} aún abierto (proyección al cierre: $${Math.round(Math.max(0, poolSummary.remainingPool)).toLocaleString("es-AR")})`}
                         </p>
                       </div>
                       <button
@@ -1611,7 +1613,7 @@ export function DesktopDashboard({
                         className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/30 flex items-center gap-2 transition"
                       >
                         <PiggyBank className="w-4 h-4" />
-                        <span>Configurar FCI / Saldo / Transferir</span>
+                        <span>Asignar a Inversión / Retirar</span>
                       </button>
                     </div>
 

@@ -3591,6 +3591,61 @@ export async function transferSurplusToSharedInvestmentAction(params: {
   return { success: true, amountArs };
 }
 
+/**
+ * Asigna dinero del "Remanente Libre para Invertir" (acumulado de meses cerrados en InvestmentFund)
+ * directamente a una inversión existente de la cartera compartida, descontando el monto
+ * del remanente libre para no duplicar saldos.
+ */
+export async function allocateRemanenteToSharedInvestmentAction(params: {
+  fundId: string;
+  investmentId: string;
+  amountArs: number;
+  unitPrice?: number | null;
+}) {
+  const amountArs = Number(params.amountArs);
+  if (!params.fundId || !params.investmentId || isNaN(amountArs) || amountArs <= 0) {
+    throw new Error("Ingresá un monto válido mayor a 0.");
+  }
+
+  const [fund, inv] = await Promise.all([
+    prisma.investmentFund.findUnique({ where: { id: params.fundId } }),
+    prisma.sharedInvestment.findUnique({ where: { id: params.investmentId } }),
+  ]);
+
+  if (!fund) throw new Error("Fondo de remanentes no encontrado.");
+  if (!inv) throw new Error("Inversión destino no encontrada.");
+
+  if (amountArs > fund.currentValue + 0.01) {
+    throw new Error(
+      `El monto ($${Math.round(amountArs).toLocaleString("es-AR")}) supera el remanente libre disponible ($${Math.round(fund.currentValue).toLocaleString("es-AR")}).`
+    );
+  }
+
+  let amountInInvCurrency = amountArs;
+  if (inv.currency === "USD") {
+    const rates = await getExchangeRates();
+    const mep = rates.mep > 0 ? rates.mep : 1535;
+    amountInInvCurrency = amountArs / mep;
+  }
+
+  await addFundsToInvestmentAction({
+    scope: "shared",
+    investmentId: inv.id,
+    amount: amountInInvCurrency,
+    unitPrice: params.unitPrice,
+  });
+
+  const nextFundValue = Math.max(0, Number((fund.currentValue - amountArs).toFixed(2)));
+  await prisma.investmentFund.update({
+    where: { id: fund.id },
+    data: { currentValue: nextFundValue },
+  });
+
+  invalidatePortfolioCache();
+  revalidatePath("/");
+  return { success: true, amountArs, remainingRemanente: nextFundValue };
+}
+
 // ==========================================
 // TARJETAS DE CRÉDITO PERSONALES (CIERRES & VENCIMIENTOS)
 // ==========================================

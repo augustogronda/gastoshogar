@@ -1182,10 +1182,10 @@ export function IPadDashboard({
                       <div>
                         <div className="flex items-center gap-2 mb-0.5">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
-                            Fondo Común de Remanentes Mensuales
+                            Remanente Libre para Invertir
                           </span>
                           <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold">
-                            {investmentFund?.name || "FCI Ahorro Pareja"}
+                            Meses cerrados
                           </span>
                         </div>
                         <h2 className="text-xl font-extrabold text-white font-mono tabular-nums">
@@ -1198,7 +1198,7 @@ export function IPadDashboard({
                         className="py-2 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/30 flex items-center gap-1.5 transition"
                       >
                         <PiggyBank className="w-4 h-4" />
-                        <span>Configurar FCI / Saldo</span>
+                        <span>Asignar a Inversión</span>
                       </button>
                     </div>
 

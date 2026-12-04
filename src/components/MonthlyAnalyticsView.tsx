@@ -355,15 +355,22 @@ export function MonthlyAnalyticsView({
                   </div>
                   <div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
-                      Remanente para FCI
+                      {isClosed
+                        ? `Remanente de ${monthName}`
+                        : `Proyección al cierre de ${monthName}`}
                     </span>
                     <span className="text-lg font-bold text-white font-mono tabular-nums">
                       ${Math.round(remainingPool).toLocaleString("es-AR")}
                     </span>
+                    {!isClosed && (
+                      <span className="text-[10px] text-zinc-400 block">
+                        Disponible para invertir al cerrar el mes
+                      </span>
+                    )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1 text-xs text-emerald-300 font-bold group-hover:translate-x-0.5 transition-transform">
-                  <span>Invertir</span>
+                <div className="flex items-center gap-1 text-xs text-emerald-300 font-bold group-hover:translate-x-0.5 transition-transform shrink-0">
+                  <span>{isClosed ? "Invertir" : "Ver Remanente"}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </div>
               </div>

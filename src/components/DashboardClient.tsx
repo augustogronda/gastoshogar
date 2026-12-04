@@ -2444,44 +2444,44 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                 <div className="super-card rounded-3xl p-4 sm:p-5 shadow-xl relative overflow-hidden">
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider truncate">
-                      Fondo de Remanentes
+                      Remanente Libre para Invertir
                     </span>
                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold truncate max-w-[160px]">
-                      {investmentFund?.name || "FCI Ahorro Pareja"}
+                      Meses cerrados
                     </span>
                   </div>
                   <span className="text-3xl font-extrabold text-white block mt-1.5 font-mono tabular-nums">
                     ${Math.round(investmentFund?.currentValue || 0).toLocaleString("es-AR")}
                   </span>
                   <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
-                    Excedentes mensuales acumulados en {investmentFund?.name || "FCI Ahorro Pareja"}.
+                    Excedentes acumulados de meses cerrados listos para asignar a tus inversiones o retirar.
                   </p>
                   <button
                     type="button"
                     onClick={() => setIsFCIModalOpen(true)}
                     className="mt-3.5 w-full min-h-[44px] py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl text-xs sm:text-sm font-bold shadow-lg shadow-emerald-600/25 active:scale-[0.98] transition"
                   >
-                    Editar Saldo, Cambiar FCI o Transferir
+                    Asignar a Inversión / Retirar
                   </button>
                 </div>
 
-                {/* Card de Remanente Hipotético del Mes en Curso */}
-                <div className="super-card rounded-3xl p-4 sm:p-5 border border-emerald-500/25 bg-gradient-to-br from-emerald-950/30 via-zinc-900/90 to-zinc-950">
+                {/* Card de Proyección / Estado del Mes Seleccionado */}
+                <div className="super-card rounded-3xl p-4 sm:p-5 border border-white/[0.08] bg-gradient-to-br from-zinc-900/90 via-zinc-900/90 to-zinc-950">
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 flex items-center justify-center shrink-0">
                         <PiggyBank className="w-4 h-4" />
                       </div>
                       <div>
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300 block">
-                          Remanente • {monthLabel}
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-200 block">
+                          {isClosed ? `Remanente • ${monthLabel}` : `Proyección • ${monthLabel}`}
                         </span>
                         <span className="text-[11px] text-zinc-400">
-                          Proyección del mes en curso
+                          {isClosed ? "Período cerrado" : "Mes abierto (aún no disponible para invertir)"}
                         </span>
                       </div>
                     </div>
-                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 tabular-nums">
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white/[0.06] text-zinc-300 border border-white/[0.1] tabular-nums">
                       {Math.max(0, 100 - Math.round(poolSummary.burnRatePct))}% libre
                     </span>
                   </div>
@@ -2489,11 +2489,15 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                   <div className="grid grid-cols-2 gap-2.5 mb-3">
                     <div className="bg-black/30 border border-white/[0.07] rounded-2xl p-3">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block">
-                        Disponible
+                        {isClosed ? "Sin transferir" : "Proyectado al cierre"}
                       </span>
                       <span
                         className={`text-lg sm:text-xl font-extrabold font-mono tabular-nums mt-1 block ${
-                          poolSummary.remainingPool > 0 ? "text-emerald-400" : "text-zinc-400"
+                          poolSummary.remainingPool > 0
+                            ? isClosed
+                              ? "text-emerald-400"
+                              : "text-zinc-200"
+                            : "text-zinc-500"
                         }`}
                       >
                         ${Math.round(Math.max(0, poolSummary.remainingPool)).toLocaleString("es-AR")}
@@ -2501,7 +2505,7 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                     </div>
                     <div className="bg-black/30 border border-white/[0.07] rounded-2xl p-3">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block">
-                        Transferido
+                        Enviado a Remanente
                       </span>
                       <span className="text-lg sm:text-xl font-extrabold text-white font-mono tabular-nums mt-1 block">
                         ${Math.round(poolSummary.investedInFCI || 0).toLocaleString("es-AR")}
@@ -2510,20 +2514,22 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                   </div>
 
                   <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.06]">
-                    <p className="text-[11px] text-zinc-300 leading-snug">
-                      {poolSummary.remainingPool > 0
-                        ? `Podrían sumar $${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")} al FCI.`
+                    <p className="text-[11px] text-zinc-400 leading-snug">
+                      {!isClosed
+                        ? `Cuando cierres ${monthLabel} podrás enviar este excedente al Remanente Libre para invertir.`
+                        : poolSummary.remainingPool > 0
+                        ? `Quedaron $${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")} sin enviar al Remanente Libre.`
                         : poolSummary.investedInFCI > 0
-                        ? `Ya transfirieron el remanente de ${monthLabel}.`
+                        ? `El excedente de ${monthLabel} ya fue enviado al Remanente Libre.`
                         : `Sin excedente libre en ${monthLabel}.`}
                     </p>
-                    {poolSummary.remainingPool > 0 && (
+                    {isClosed && poolSummary.remainingPool > 0 && (
                       <button
                         type="button"
                         onClick={() => setIsFCIModalOpen(true)}
                         className="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/35 text-xs font-bold shrink-0 flex items-center gap-1 active:scale-95 transition"
                       >
-                        <span>Invertir</span>
+                        <span>Pasar</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     )}
@@ -2879,6 +2885,7 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
         fundName={investmentFund?.name}
         currentFundValue={investmentFund?.currentValue || 0}
         surplusAmount={poolSummary.remainingPool}
+        isClosed={isClosed}
         isAlreadyTransferred={!!period.investmentTransfer}
         withdrawals={investmentFund?.withdrawals || []}
         sharedInvestments={sharedInvestments}
