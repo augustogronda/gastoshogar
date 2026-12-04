@@ -59,6 +59,15 @@ import { IPadDashboard } from "./ipad/IPadDashboard";
 import { DeviceModeSelector } from "./DeviceModeSelector";
 import { HogarExpenseRow } from "./HogarExpenseRow";
 import {
+  ExpenseSearchScope,
+  SearchScopeToggle,
+  AllMonthsSummaryBar,
+  MonthGroupHeader,
+  ExpandToAllMonthsFooter,
+  LoadMoreAllMonthsButton,
+  groupExpensesByMonth,
+} from "./ExpenseSearchScope";
+import {
   getDashboardData,
   addExpenseAction,
   deleteExpenseAction,
@@ -69,6 +78,8 @@ import {
   batchDeleteExpensesAction,
   batchCopyExpensesAction,
   batchMoveExpensesAction,
+  searchAllHogarExpensesAction,
+  HogarSearchExpenseResult,
 } from "@/app/actions";
 import { hasReviewFlag } from "@/lib/expense-review";
 import { calculateMonthCloseBreakdown } from "@/lib/finance-engine";
@@ -278,6 +289,15 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
     setMounted(true);
   }, []);
   const [hogarSearchQuery, setHogarSearchQuery] = useState<string>("");
+  const [hogarSearchScope, setHogarSearchScope] = useState<ExpenseSearchScope>("month");
+  const [hogarAllMonthsResults, setHogarAllMonthsResults] = useState<HogarSearchExpenseResult[]>([]);
+  const [hogarAllMonthsTotalCount, setHogarAllMonthsTotalCount] = useState(0);
+  const [hogarAllMonthsTotalAmount, setHogarAllMonthsTotalAmount] = useState(0);
+  const [hogarAllMonthsHasMore, setHogarAllMonthsHasMore] = useState(false);
+  const [isSearchingHogarAllMonths, setIsSearchingHogarAllMonths] = useState(false);
+  const [isLoadingMoreHogarAllMonths, setIsLoadingMoreHogarAllMonths] = useState(false);
+  const [hogarAllMonthsRefreshSeq, setHogarAllMonthsRefreshSeq] = useState(0);
+  const hogarSearchRequestIdRef = useRef(0);
   const [sharedInvestmentsTab, setSharedInvestmentsTab] = useState<"fci" | "portfolio">("portfolio");
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [isSalaryModalOpen, setIsSalaryModalOpen] = useState(false);
@@ -419,6 +439,7 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
         } catch (e) {}
       }
       router.refresh();
+      setHogarAllMonthsRefreshSeq((s) => s + 1);
     } catch (e) {
       console.warn("Silent refresh failed:", e);
     }
@@ -1198,6 +1219,112 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
     return { filteredHogarExpenses: filtered, filteredSubtotal: subtotal, normalizedHogarQuery: q };
   }, [period.expenses, hogarFilter, hogarSearchQuery]);
 
+  // Búsqueda histórica de gastos del hogar en todos los meses (con debounce)
+  useEffect(() => {
+    const trimmed = hogarSearchQuery.trim();
+    const paidById = hogarFilter.startsWith("USER:") ? hogarFilter.replace("USER:", "") : undefined;
+    const categoryId = hogarFilter.startsWith("CAT:") ? hogarFilter.replace("CAT:", "") : undefined;
+
+    if (!trimmed && !paidById && !categoryId) {
+      if (hogarSearchScope === "all") {
+        setHogarSearchScope("month");
+      }
+      setHogarAllMonthsResults([]);
+      setHogarAllMonthsTotalCount(0);
+      setHogarAllMonthsTotalAmount(0);
+      setHogarAllMonthsHasMore(false);
+      setIsSearchingHogarAllMonths(false);
+      return;
+    }
+
+    if (hogarSearchScope !== "all") return;
+
+    const reqId = ++hogarSearchRequestIdRef.current;
+    setIsSearchingHogarAllMonths(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await searchAllHogarExpensesAction({
+          query: trimmed,
+          paidById,
+          categoryId,
+          limit: 50,
+          offset: 0,
+        });
+        if (hogarSearchRequestIdRef.current !== reqId) return;
+        setHogarAllMonthsResults(res.items);
+        setHogarAllMonthsTotalCount(res.totalCount);
+        setHogarAllMonthsTotalAmount(res.totalAmount);
+        setHogarAllMonthsHasMore(res.hasMore);
+      } catch (err) {
+        console.error("Error buscando gastos del hogar en todos los meses:", err);
+      } finally {
+        if (hogarSearchRequestIdRef.current === reqId) {
+          setIsSearchingHogarAllMonths(false);
+        }
+      }
+    }, 260);
+
+    return () => clearTimeout(timer);
+  }, [hogarSearchQuery, hogarFilter, hogarSearchScope, hogarAllMonthsRefreshSeq]);
+
+  const handleLoadMoreHogarAllMonths = useCallback(async () => {
+    if (isLoadingMoreHogarAllMonths || !hogarAllMonthsHasMore) return;
+    const trimmed = hogarSearchQuery.trim();
+    const paidById = hogarFilter.startsWith("USER:") ? hogarFilter.replace("USER:", "") : undefined;
+    const categoryId = hogarFilter.startsWith("CAT:") ? hogarFilter.replace("CAT:", "") : undefined;
+    setIsLoadingMoreHogarAllMonths(true);
+    try {
+      const res = await searchAllHogarExpensesAction({
+        query: trimmed,
+        paidById,
+        categoryId,
+        limit: 50,
+        offset: hogarAllMonthsResults.length,
+      });
+      setHogarAllMonthsResults((prev) => {
+        const existing = new Set(prev.map((i) => i.id));
+        const next = res.items.filter((i) => !existing.has(i.id));
+        return [...prev, ...next];
+      });
+      setHogarAllMonthsTotalCount(res.totalCount);
+      setHogarAllMonthsTotalAmount(res.totalAmount);
+      setHogarAllMonthsHasMore(res.hasMore);
+    } catch (err) {
+      console.error("Error cargando más resultados del hogar:", err);
+    } finally {
+      setIsLoadingMoreHogarAllMonths(false);
+    }
+  }, [
+    isLoadingMoreHogarAllMonths,
+    hogarAllMonthsHasMore,
+    hogarSearchQuery,
+    hogarFilter,
+    hogarAllMonthsResults.length,
+  ]);
+
+  const groupedHogarAllMonths = useMemo(() => {
+    return groupExpensesByMonth(hogarAllMonthsResults, (item) => ({
+      year: item.periodYear,
+      month: item.periodMonth,
+    }));
+  }, [hogarAllMonthsResults]);
+
+  const handleClearHogarSearch = useCallback(() => {
+    setHogarFilter("ALL");
+    setHogarSearchQuery("");
+    setHogarSearchScope("month");
+  }, []);
+
+  const handleSelectMonthFromSearch = useCallback(
+    (targetYear: number, targetMonth: number) => {
+      setHogarSearchScope("month");
+      switchMonth(targetYear, targetMonth);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [currentYear, currentMonth]
+  );
+
   const selectedHogarSubtotal = useMemo(() => {
     return period.expenses
       .filter((e) => selectedHogarExpenseIds.includes(e.id))
@@ -1327,6 +1454,18 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
     burnRateColor,
     hogarSearchQuery,
     setHogarSearchQuery,
+    hogarSearchScope,
+    setHogarSearchScope,
+    hogarAllMonthsResults,
+    groupedHogarAllMonths,
+    hogarAllMonthsTotalCount,
+    hogarAllMonthsTotalAmount,
+    hogarAllMonthsHasMore,
+    isSearchingHogarAllMonths,
+    isLoadingMoreHogarAllMonths,
+    onLoadMoreHogarAllMonths: handleLoadMoreHogarAllMonths,
+    onClearHogarSearch: handleClearHogarSearch,
+    onSelectMonth: handleSelectMonthFromSearch,
     hogarFilter,
     setHogarFilter,
     hogarCategoriesWithCount,
@@ -1763,6 +1902,7 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
               onResetExternalMenuAction={() => setPersonalMenuAction(null)}
               onSyncPersonalExpenses={handleSyncPersonalExpenses}
               onRefresh={handleSilentRefresh}
+              onSelectMonth={switchMonth}
             />
           )
         ) : (
@@ -1912,32 +2052,47 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                     </div>
                   )}
 
-                  {/* Buscador en Tiempo Real UISearchTextField + Chips por Pagador y Categoría */}
-                  {period.expenses.length > 0 && (
-                    <div className="space-y-2">
-                      {/* Input de Búsqueda Rápida */}
-                      <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="text"
-                          value={hogarSearchQuery}
-                          onChange={(e) => setHogarSearchQuery(e.target.value)}
-                          placeholder="Buscar por comercio, categoría o nota..."
-                          className="w-full pl-9 pr-8 py-2 rounded-xl bg-[rgba(118,118,128,0.24)] border border-white/[0.07] focus:bg-[rgba(118,118,128,0.32)] focus:border-blue-400/50 text-[13px] text-white placeholder:text-zinc-400 focus:outline-none transition"
-                        />
-                        {hogarSearchQuery && (
-                          <button
-                            type="button"
-                            onClick={() => setHogarSearchQuery("")}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-300 hover:text-white bg-white/[0.12]"
-                            title="Limpiar búsqueda"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
+                  {/* Buscador en Tiempo Real UISearchTextField + Selector de Alcance + Chips por Pagador y Categoría */}
+                  <div className="space-y-2">
+                    {/* Input de Búsqueda Rápida (siempre visible incluso si el mes está vacío) */}
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={hogarSearchQuery}
+                        onChange={(e) => setHogarSearchQuery(e.target.value)}
+                        placeholder={
+                          hogarSearchScope === "all"
+                            ? "Buscar en todos los meses..."
+                            : "Buscar por comercio, categoría o nota..."
+                        }
+                        className="w-full pl-9 pr-8 py-2 rounded-xl bg-[rgba(118,118,128,0.24)] border border-white/[0.07] focus:bg-[rgba(118,118,128,0.32)] focus:border-blue-400/50 text-[13px] text-white placeholder:text-zinc-400 focus:outline-none transition"
+                      />
+                      {hogarSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setHogarSearchQuery("")}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-300 hover:text-white bg-white/[0.12]"
+                          title="Limpiar búsqueda"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
 
-                      {/* Chips de Filtro Rápido en 1 toque (Por pagador o categoría) */}
+                    {/* Toggle de Alcance: Este mes vs Todos los meses (aparece al escribir o filtrar) */}
+                    {(normalizedHogarQuery !== "" || hogarFilter !== "ALL" || hogarSearchScope === "all") && (
+                      <SearchScopeToggle
+                        scope={hogarSearchScope}
+                        onChange={setHogarSearchScope}
+                        monthLabel={monthLabel}
+                        accent="blue"
+                        isLoading={isSearchingHogarAllMonths}
+                      />
+                    )}
+
+                    {/* Chips de Filtro Rápido en 1 toque (Por pagador o categoría) */}
+                    {(period.expenses.length > 0 || hogarSearchScope === "all") && (
                       <div
                         className="flex items-center gap-1.5 overflow-x-auto touch-pan-x overscroll-x-contain no-scrollbar py-1 -mx-1 px-1 scroll-smooth"
                         style={{ WebkitOverflowScrolling: "touch" }}
@@ -2011,16 +2166,95 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                           );
                         })}
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
 
-                  {period.expenses.length === 0 ? (
+                  {hogarSearchScope === "all" ? (
+                    <div className="space-y-2">
+                      {!isSearchingHogarAllMonths && hogarAllMonthsTotalCount > 0 && (
+                        <AllMonthsSummaryBar
+                          shownCount={hogarAllMonthsResults.length}
+                          totalCount={hogarAllMonthsTotalCount}
+                          monthCount={groupedHogarAllMonths.length}
+                          totalAmount={hogarAllMonthsTotalAmount}
+                          onClear={handleClearHogarSearch}
+                          accent="blue"
+                        />
+                      )}
+
+                      {isSearchingHogarAllMonths && hogarAllMonthsResults.length === 0 ? (
+                        <div className="super-card-subtle rounded-2xl p-6 text-center">
+                          <span className="inline-block w-5 h-5 rounded-full border-2 border-blue-400/30 border-t-blue-400 animate-spin mb-2" />
+                          <p className="text-xs text-zinc-400">Buscando en todos los meses...</p>
+                        </div>
+                      ) : groupedHogarAllMonths.length === 0 ? (
+                        <div className="super-card-subtle rounded-2xl p-6 text-center space-y-2">
+                          <p className="text-xs text-zinc-400">
+                            No se encontraron gastos en el historial con ese criterio.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleClearHogarSearch}
+                            className="text-xs font-semibold text-blue-400 hover:text-blue-300 underline cursor-pointer"
+                          >
+                            Limpiar búsqueda
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          {groupedHogarAllMonths.map((group) => (
+                            <div key={group.key} className="space-y-1.5">
+                              <MonthGroupHeader
+                                label={group.label}
+                                count={group.items.length}
+                                subtotal={group.subtotal}
+                                year={group.year}
+                                month={group.month}
+                                isCurrentMonth={group.year === currentYear && group.month === currentMonth}
+                                onSelectMonth={handleSelectMonthFromSearch}
+                                accent="blue"
+                              />
+                              {group.items.map((exp) => (
+                                <HogarExpenseRow
+                                  key={exp.id}
+                                  exp={exp}
+                                  users={users}
+                                  deletingId={deletingId}
+                                  isSelectionMode={false}
+                                  isSelected={false}
+                                  onOpenDetail={handleOpenDetail}
+                                  onLongPress={handleLongPress}
+                                  showToast={showToast}
+                                />
+                              ))}
+                            </div>
+                          ))}
+                          {hogarAllMonthsHasMore && (
+                            <LoadMoreAllMonthsButton
+                              onLoadMore={handleLoadMoreHogarAllMonths}
+                              isLoading={isLoadingMoreHogarAllMonths}
+                              remainingCount={hogarAllMonthsTotalCount - hogarAllMonthsResults.length}
+                            />
+                          )}
+                        </>
+                      )}
+                    </div>
+                  ) : period.expenses.length === 0 ? (
                     <div className="super-card rounded-2xl p-8 text-center">
                       <CreditCard className="w-8 h-8 text-zinc-600 mx-auto mb-2 opacity-60" />
                       <p className="text-sm font-medium text-zinc-300">No hay gastos en este mes</p>
                       <p className="text-xs text-zinc-500 mt-1">
                         Tocá el botón <span className="text-blue-400 font-semibold">+ Nuevo Gasto</span> para cargar el primero.
                       </p>
+                      {normalizedHogarQuery !== "" && (
+                        <div className="mt-3">
+                          <ExpandToAllMonthsFooter
+                            onExpand={() => setHogarSearchScope("all")}
+                            query={hogarSearchQuery.trim()}
+                            accent="blue"
+                          />
+                        </div>
+                      )}
                     </div>
                   ) : (() => {
                     const q = normalizedHogarQuery;
@@ -2038,10 +2272,7 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                               </span>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setHogarFilter("ALL");
-                                  setHogarSearchQuery("");
-                                }}
+                                onClick={handleClearHogarSearch}
                                 className="text-[10px] font-bold text-zinc-400 hover:text-white underline"
                               >
                                 Limpiar
@@ -2051,53 +2282,69 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                         )}
 
                         {filteredHogarExpenses.length === 0 ? (
-                          <div className="super-card-subtle rounded-2xl p-6 text-center">
-                            <p className="text-xs text-zinc-400">No se encontraron gastos con ese criterio.</p>
+                          <div className="super-card-subtle rounded-2xl p-6 text-center space-y-3">
+                            <p className="text-xs text-zinc-400">
+                              No se encontraron gastos en <span className="text-zinc-200 font-semibold">{monthLabel}</span> con ese criterio.
+                            </p>
+                            <ExpandToAllMonthsFooter
+                              onExpand={() => setHogarSearchScope("all")}
+                              query={hogarSearchQuery.trim()}
+                              accent="blue"
+                            />
                           </div>
                         ) : (
-                          filteredHogarExpenses.map((exp) => (
-                            <HogarExpenseRow
-                              key={exp.id}
-                              exp={exp}
-                              users={users}
-                              deletingId={deletingId}
-                              isSelectionMode={isHogarSelectionMode}
-                              isSelected={selectedHogarExpenseIds.includes(exp.id)}
-                              onToggleSelect={handleToggleSelectHogarExpense}
-                              onOpenDetail={(targetExp) => {
-                                setSelectedExpense({
-                                  id: targetExp.id,
-                                  title: targetExp.title,
-                                  amount: targetExp.amount,
-                                  date: targetExp.date,
-                                  categoryId: targetExp.category.id,
-                                  category: targetExp.category,
-                                  paidById: targetExp.paidBy.id,
-                                  paidBy: targetExp.paidBy,
-                                  isFromPoolFund: targetExp.isFromPoolFund,
-                                  notes: targetExp.notes,
-                                  installmentNumber: targetExp.installmentNumber,
-                                  totalInstallments: targetExp.totalInstallments,
-                                  isPersonal: false,
-                                });
-                                setIsDetailModalOpen(true);
-                              }}
-                              onLongPress={(targetExp) => {
-                                setContextMenuExpense({
-                                  id: targetExp.id,
-                                  title: targetExp.title,
-                                  amount: targetExp.amount,
-                                  date: targetExp.date,
-                                  category: targetExp.category,
-                                  paidBy: targetExp.paidBy,
-                                  isPersonal: false,
-                                  notes: targetExp.notes,
-                                });
-                                setIsContextMenuOpen(true);
-                              }}
-                              showToast={showToast}
-                            />
-                          ))
+                          <>
+                            {filteredHogarExpenses.map((exp) => (
+                              <HogarExpenseRow
+                                key={exp.id}
+                                exp={exp}
+                                users={users}
+                                deletingId={deletingId}
+                                isSelectionMode={isHogarSelectionMode}
+                                isSelected={selectedHogarExpenseIds.includes(exp.id)}
+                                onToggleSelect={handleToggleSelectHogarExpense}
+                                onOpenDetail={(targetExp) => {
+                                  setSelectedExpense({
+                                    id: targetExp.id,
+                                    title: targetExp.title,
+                                    amount: targetExp.amount,
+                                    date: targetExp.date,
+                                    categoryId: targetExp.category.id,
+                                    category: targetExp.category,
+                                    paidById: targetExp.paidBy.id,
+                                    paidBy: targetExp.paidBy,
+                                    isFromPoolFund: targetExp.isFromPoolFund,
+                                    notes: targetExp.notes,
+                                    installmentNumber: targetExp.installmentNumber,
+                                    totalInstallments: targetExp.totalInstallments,
+                                    isPersonal: false,
+                                  });
+                                  setIsDetailModalOpen(true);
+                                }}
+                                onLongPress={(targetExp) => {
+                                  setContextMenuExpense({
+                                    id: targetExp.id,
+                                    title: targetExp.title,
+                                    amount: targetExp.amount,
+                                    date: targetExp.date,
+                                    category: targetExp.category,
+                                    paidBy: targetExp.paidBy,
+                                    isPersonal: false,
+                                    notes: targetExp.notes,
+                                  });
+                                  setIsContextMenuOpen(true);
+                                }}
+                                showToast={showToast}
+                              />
+                            ))}
+                            {(q !== "" || hogarFilter !== "ALL") && (
+                              <ExpandToAllMonthsFooter
+                                onExpand={() => setHogarSearchScope("all")}
+                                query={hogarSearchQuery.trim()}
+                                accent="blue"
+                              />
+                            )}
+                          </>
                         )}
                       </div>
                     );
@@ -2111,6 +2358,7 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
           <MonthlyAnalyticsView
             monthName={monthLabel}
             year={currentYear}
+            month={currentMonth}
             totalSpent={poolSummary.totalExpenses}
             totalAvailablePool={poolSummary.totalAvailablePool}
             remainingPool={poolSummary.remainingPool}

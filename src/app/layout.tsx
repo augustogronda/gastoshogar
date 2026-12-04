@@ -43,7 +43,7 @@ export default function RootLayout({
 }) {
   return (
     <html
-      lang="es"
+      lang="es-AR"
       className="h-full antialiased dark"
       suppressHydrationWarning
     >

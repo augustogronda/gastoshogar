@@ -31,6 +31,16 @@ import {
   CheckSquare,
 } from "../ui/icons";
 import { HogarExpenseRow } from "../HogarExpenseRow";
+import {
+  ExpenseSearchScope,
+  MonthExpenseGroup,
+  SearchScopeToggle,
+  AllMonthsSummaryBar,
+  MonthGroupHeader,
+  ExpandToAllMonthsFooter,
+  LoadMoreAllMonthsButton,
+} from "../ExpenseSearchScope";
+import type { HogarSearchExpenseResult } from "@/app/actions";
 import { DeviceModeSelector } from "../DeviceModeSelector";
 import { forceCheckAppUpdate } from "../AppUpdateChecker";
 import currentAppVersion from "../../../public/version.json";
@@ -76,6 +86,18 @@ export interface DesktopDashboardProps {
   burnRateColor: string;
   hogarSearchQuery: string;
   setHogarSearchQuery: (q: string) => void;
+  hogarSearchScope: ExpenseSearchScope;
+  setHogarSearchScope: (s: ExpenseSearchScope) => void;
+  hogarAllMonthsResults: HogarSearchExpenseResult[];
+  groupedHogarAllMonths: MonthExpenseGroup<HogarSearchExpenseResult>[];
+  hogarAllMonthsTotalCount: number;
+  hogarAllMonthsTotalAmount: number;
+  hogarAllMonthsHasMore: boolean;
+  isSearchingHogarAllMonths: boolean;
+  isLoadingMoreHogarAllMonths: boolean;
+  onLoadMoreHogarAllMonths: () => void;
+  onClearHogarSearch: () => void;
+  onSelectMonth: (year: number, month: number) => void;
   hogarFilter: string;
   setHogarFilter: (f: string) => void;
   hogarCategoriesWithCount: Array<{ id: string; name: string; count: number }>;
@@ -144,6 +166,18 @@ export function DesktopDashboard({
   burnRateColor,
   hogarSearchQuery,
   setHogarSearchQuery,
+  hogarSearchScope,
+  setHogarSearchScope,
+  hogarAllMonthsResults,
+  groupedHogarAllMonths,
+  hogarAllMonthsTotalCount,
+  hogarAllMonthsTotalAmount,
+  hogarAllMonthsHasMore,
+  isSearchingHogarAllMonths,
+  isLoadingMoreHogarAllMonths,
+  onLoadMoreHogarAllMonths,
+  onClearHogarSearch,
+  onSelectMonth,
   hogarFilter,
   setHogarFilter,
   hogarCategoriesWithCount,
@@ -855,6 +889,7 @@ export function DesktopDashboard({
                 onResetExternalMenuAction={() => setPersonalMenuAction(null)}
                 onSyncPersonalExpenses={handleSyncPersonalExpenses}
                 onRefresh={onRefresh}
+                onSelectMonth={onSelectMonth}
               />
             </div>
           )
@@ -1011,33 +1046,49 @@ export function DesktopDashboard({
                       )}
 
                       {/* Buscador de Gastos en PC */}
-                      <div className="relative">
-                        <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          ref={searchInputRef}
-                          type="text"
-                          value={hogarSearchQuery}
-                          onChange={(e) => setHogarSearchQuery(e.target.value)}
-                          placeholder="Buscar por comercio, categoría o notas..."
-                          className="w-full pl-10 pr-20 py-2.5 rounded-xl bg-zinc-900/90 border border-white/[0.08] focus:border-blue-400/50 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition shadow-inner"
-                        />
-                        {hogarSearchQuery ? (
-                          <button
-                            type="button"
-                            onClick={() => setHogarSearchQuery("")}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-white"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        ) : (
-                          <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1 pointer-events-none">
-                            <kbd className="text-[10px] bg-zinc-800 text-zinc-400 px-1.5 py-0.5 rounded border border-white/[0.1] font-mono">
-                              /
-                            </kbd>
-                            <kbd className="text-[10px] bg-zinc-800 text-zinc-400 px-1.5 py-0.5 rounded border border-white/[0.1] font-mono">
-                              ⌘K
-                            </kbd>
-                          </div>
+                      <div className="space-y-2">
+                        <div className="relative">
+                          <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            ref={searchInputRef}
+                            type="text"
+                            value={hogarSearchQuery}
+                            onChange={(e) => setHogarSearchQuery(e.target.value)}
+                            placeholder={
+                              hogarSearchScope === "all"
+                                ? "Buscar en todos los meses..."
+                                : "Buscar por comercio, categoría o notas..."
+                            }
+                            className="w-full pl-10 pr-20 py-2.5 rounded-xl bg-zinc-900/90 border border-white/[0.08] focus:border-blue-400/50 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition shadow-inner"
+                          />
+                          {hogarSearchQuery ? (
+                            <button
+                              type="button"
+                              onClick={() => setHogarSearchQuery("")}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-white"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1 pointer-events-none">
+                              <kbd className="text-[10px] bg-zinc-800 text-zinc-400 px-1.5 py-0.5 rounded border border-white/[0.1] font-mono">
+                                /
+                              </kbd>
+                              <kbd className="text-[10px] bg-zinc-800 text-zinc-400 px-1.5 py-0.5 rounded border border-white/[0.1] font-mono">
+                                ⌘K
+                              </kbd>
+                            </div>
+                          )}
+                        </div>
+
+                        {(normalizedHogarQuery !== "" || hogarFilter !== "ALL" || hogarSearchScope === "all") && (
+                          <SearchScopeToggle
+                            scope={hogarSearchScope}
+                            onChange={setHogarSearchScope}
+                            monthLabel={monthLabel}
+                            accent="blue"
+                            isLoading={isSearchingHogarAllMonths}
+                          />
                         )}
                       </div>
 
@@ -1098,7 +1149,76 @@ export function DesktopDashboard({
 
                       {/* Lista de Gastos */}
                       <div className="space-y-2 pt-2">
-                        {period.expenses.length === 0 ? (
+                        {hogarSearchScope === "all" ? (
+                          <>
+                            {!isSearchingHogarAllMonths && hogarAllMonthsTotalCount > 0 && (
+                              <AllMonthsSummaryBar
+                                shownCount={hogarAllMonthsResults.length}
+                                totalCount={hogarAllMonthsTotalCount}
+                                monthCount={groupedHogarAllMonths.length}
+                                totalAmount={hogarAllMonthsTotalAmount}
+                                onClear={onClearHogarSearch}
+                                accent="blue"
+                              />
+                            )}
+                            {isSearchingHogarAllMonths && hogarAllMonthsResults.length === 0 ? (
+                              <div className="p-8 text-center">
+                                <span className="inline-block w-5 h-5 rounded-full border-2 border-blue-400/30 border-t-blue-400 animate-spin mb-2" />
+                                <p className="text-xs text-zinc-400">Buscando en todos los meses...</p>
+                              </div>
+                            ) : groupedHogarAllMonths.length === 0 ? (
+                              <div className="p-6 text-center space-y-2">
+                                <p className="text-xs text-zinc-400">
+                                  No se encontraron gastos en el historial con ese criterio.
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={onClearHogarSearch}
+                                  className="text-xs font-semibold text-blue-400 hover:text-blue-300 underline cursor-pointer"
+                                >
+                                  Limpiar búsqueda
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                {groupedHogarAllMonths.map((group) => (
+                                  <div key={group.key} className="space-y-1.5">
+                                    <MonthGroupHeader
+                                      label={group.label}
+                                      count={group.items.length}
+                                      subtotal={group.subtotal}
+                                      year={group.year}
+                                      month={group.month}
+                                      isCurrentMonth={group.year === currentYear && group.month === currentMonth}
+                                      onSelectMonth={onSelectMonth}
+                                      accent="blue"
+                                    />
+                                    {group.items.map((exp) => (
+                                      <HogarExpenseRow
+                                        key={exp.id}
+                                        exp={exp}
+                                        users={users}
+                                        deletingId={deletingId}
+                                        isSelectionMode={false}
+                                        isSelected={false}
+                                        onOpenDetail={onOpenDetail}
+                                        onLongPress={onLongPress}
+                                        showToast={showToast}
+                                      />
+                                    ))}
+                                  </div>
+                                ))}
+                                {hogarAllMonthsHasMore && (
+                                  <LoadMoreAllMonthsButton
+                                    onLoadMore={onLoadMoreHogarAllMonths}
+                                    isLoading={isLoadingMoreHogarAllMonths}
+                                    remainingCount={hogarAllMonthsTotalCount - hogarAllMonthsResults.length}
+                                  />
+                                )}
+                              </>
+                            )}
+                          </>
+                        ) : period.expenses.length === 0 ? (
                           <div className="p-8 text-center border border-dashed border-white/[0.1] rounded-2xl">
                             <CreditCard className="w-8 h-8 text-zinc-500 mx-auto mb-2 opacity-60" />
                             <p className="text-sm font-semibold text-zinc-300">
@@ -1107,26 +1227,53 @@ export function DesktopDashboard({
                             <p className="text-xs text-zinc-500 mt-1">
                               Presioná <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 font-mono">N</kbd> para registrar el primero.
                             </p>
+                            {normalizedHogarQuery !== "" && (
+                              <div className="mt-3 max-w-sm mx-auto">
+                                <ExpandToAllMonthsFooter
+                                  onExpand={() => setHogarSearchScope("all")}
+                                  query={hogarSearchQuery.trim()}
+                                  accent="blue"
+                                />
+                              </div>
+                            )}
                           </div>
                         ) : filteredHogarExpenses.length === 0 ? (
-                          <div className="p-6 text-center text-zinc-400 text-xs">
-                            No se encontraron gastos que coincidan con la búsqueda.
+                          <div className="p-6 text-center space-y-3">
+                            <p className="text-zinc-400 text-xs">
+                              No se encontraron gastos en <span className="text-zinc-200 font-semibold">{monthLabel}</span> con ese criterio.
+                            </p>
+                            <div className="max-w-sm mx-auto">
+                              <ExpandToAllMonthsFooter
+                                onExpand={() => setHogarSearchScope("all")}
+                                query={hogarSearchQuery.trim()}
+                                accent="blue"
+                              />
+                            </div>
                           </div>
                         ) : (
-                          filteredHogarExpenses.map((exp) => (
-                            <HogarExpenseRow
-                              key={exp.id}
-                              exp={exp}
-                              users={users}
-                              deletingId={deletingId}
-                              isSelectionMode={isHogarSelectionMode}
-                              isSelected={selectedHogarExpenseIds.includes(exp.id)}
-                              onToggleSelect={onToggleSelectHogarExpense}
-                              onOpenDetail={onOpenDetail}
-                              onLongPress={onLongPress}
-                              showToast={showToast}
-                            />
-                          ))
+                          <>
+                            {filteredHogarExpenses.map((exp) => (
+                              <HogarExpenseRow
+                                key={exp.id}
+                                exp={exp}
+                                users={users}
+                                deletingId={deletingId}
+                                isSelectionMode={isHogarSelectionMode}
+                                isSelected={selectedHogarExpenseIds.includes(exp.id)}
+                                onToggleSelect={onToggleSelectHogarExpense}
+                                onOpenDetail={onOpenDetail}
+                                onLongPress={onLongPress}
+                                showToast={showToast}
+                              />
+                            ))}
+                            {(normalizedHogarQuery !== "" || hogarFilter !== "ALL") && (
+                              <ExpandToAllMonthsFooter
+                                onExpand={() => setHogarSearchScope("all")}
+                                query={hogarSearchQuery.trim()}
+                                accent="blue"
+                              />
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -1315,6 +1462,7 @@ export function DesktopDashboard({
                 <MonthlyAnalyticsView
                   monthName={monthLabel}
                   year={currentYear}
+                  month={currentMonth}
                   totalSpent={poolSummary.totalExpenses}
                   totalAvailablePool={poolSummary.totalAvailablePool}
                   remainingPool={poolSummary.remainingPool}

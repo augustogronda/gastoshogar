@@ -343,7 +343,7 @@ export function CreditCardVisual({
                 </span>
                 {statementAmountUsd && statementAmountUsd > 0 ? (
                   <span className="text-xs font-mono font-bold text-emerald-300 bg-emerald-500/20 border border-emerald-500/35 px-2 py-0.5 rounded-lg inline-flex items-center">
-                    + U$S {statementAmountUsd.toFixed(2)}
+                    + U$S {statementAmountUsd.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 ) : null}
               </div>

@@ -12,6 +12,8 @@ import {
   RefreshCw,
 } from "./ui/icons";
 import { Sparkles, Calculator } from "lucide-react";
+import { FormattedNumberInput } from "./ui/FormattedNumberInput";
+import { formatNumberToAr, parseArNumber } from "@/lib/number-format";
 import {
   savePersonalInvestmentAction,
   saveSharedInvestmentAction,
@@ -140,10 +142,16 @@ export function PersonalInvestmentModal({
       setName(investmentToEdit.name);
       setAssetType(investmentToEdit.assetType);
       setCurrency(investmentToEdit.currency || "ARS");
-      setQuantity(String(investmentToEdit.quantity));
-      setBuyPrice(investmentToEdit.buyPrice ? String(investmentToEdit.buyPrice) : "");
+      setQuantity(formatNumberToAr(investmentToEdit.quantity, { maxDecimals: 6 }));
+      setBuyPrice(
+        investmentToEdit.buyPrice
+          ? formatNumberToAr(investmentToEdit.buyPrice, { maxDecimals: 6 })
+          : ""
+      );
       setManualPrice(
-        investmentToEdit.manualPrice ? String(investmentToEdit.manualPrice) : ""
+        investmentToEdit.manualPrice
+          ? formatNumberToAr(investmentToEdit.manualPrice, { maxDecimals: 6 })
+          : ""
       );
       const { pocket: extractedPocket, cleanNotes } = extractPocketFromNotes(
         investmentToEdit.notes,
@@ -168,12 +176,19 @@ export function PersonalInvestmentModal({
 
       if (investmentToEdit.assetType === "FCI") {
         if (investmentToEdit.quantity === 1 && investmentToEdit.manualPrice) {
-          setFciDepositAmount(String(investmentToEdit.manualPrice));
+          setFciDepositAmount(
+            formatNumberToAr(investmentToEdit.manualPrice, { maxDecimals: 2 })
+          );
         } else if (investmentToEdit.quantity > 1 && investmentToEdit.manualPrice) {
           setFciDepositAmount(
-            String(Math.round(investmentToEdit.quantity * investmentToEdit.manualPrice))
+            formatNumberToAr(
+              Math.round(investmentToEdit.quantity * investmentToEdit.manualPrice),
+              { maxDecimals: 2 }
+            )
           );
-          setFciCustomVcp(String(investmentToEdit.manualPrice));
+          setFciCustomVcp(
+            formatNumberToAr(investmentToEdit.manualPrice, { maxDecimals: 6 })
+          );
         }
         lookupFciQuote(investmentToEdit.name, investmentToEdit.manualPrice, false);
       } else {
@@ -297,15 +312,15 @@ export function PersonalInvestmentModal({
 
   // Cálculo en vivo para conversor de monto en pesos a cuotapartes
   const effectiveFciDeposit =
-    parseFloat(fciDepositAmount.replace(",", ".")) ||
-    (valuationMode === "total" ? parseFloat(manualPrice.replace(",", ".")) : 0) ||
-    parseFloat(buyPrice.replace(",", ".")) ||
+    parseArNumber(fciDepositAmount) ||
+    (valuationMode === "total" ? parseArNumber(manualPrice) : 0) ||
+    parseArNumber(buyPrice) ||
     0;
 
   const effectiveFciVcp =
-    parseFloat(fciCustomVcp.replace(",", ".")) ||
+    parseArNumber(fciCustomVcp) ||
     (fciLiveQuote ? fciLiveQuote.recommendedVcp || fciLiveQuote.vcpUnit : 0) ||
-    (valuationMode === "units" ? parseFloat(manualPrice.replace(",", ".")) : 0) ||
+    (valuationMode === "units" ? parseArNumber(manualPrice) : 0) ||
     0;
 
   const calculatedCuotapartes =
@@ -317,10 +332,10 @@ export function PersonalInvestmentModal({
     if (calculatedCuotapartes <= 0 || effectiveFciVcp <= 0) return;
     triggerHaptic(8);
     setValuationMode("units");
-    setQuantity(calculatedCuotapartes.toFixed(4));
-    setManualPrice(String(effectiveFciVcp));
-    if (!buyPrice || parseFloat(buyPrice.replace(",", ".")) === effectiveFciDeposit) {
-      setBuyPrice(String(effectiveFciVcp));
+    setQuantity(formatNumberToAr(calculatedCuotapartes, { maxDecimals: 4 }));
+    setManualPrice(formatNumberToAr(effectiveFciVcp, { maxDecimals: 6 }));
+    if (!buyPrice || parseArNumber(buyPrice) === effectiveFciDeposit) {
+      setBuyPrice(formatNumberToAr(effectiveFciVcp, { maxDecimals: 6 }));
     }
   };
 
@@ -417,12 +432,12 @@ export function PersonalInvestmentModal({
 
     const cleanQuantity = isDirectTotalMode
       ? 1
-      : parseFloat(quantity.replace(",", "."));
+      : parseArNumber(quantity);
     const cleanBuyPrice = buyPrice
-      ? parseFloat(buyPrice.replace(",", "."))
+      ? parseArNumber(buyPrice)
       : null;
     const cleanManualPrice = manualPrice
-      ? parseFloat(manualPrice.replace(",", "."))
+      ? parseArNumber(manualPrice)
       : activeMode === "search"
       ? null
       : null;
@@ -504,15 +519,15 @@ export function PersonalInvestmentModal({
 
   const isDirectTotalMode = activeMode === "manual" && valuationMode === "total";
   const currentUnitVal =
-    parseFloat(manualPrice.replace(",", ".")) ||
+    parseArNumber(manualPrice) ||
     previewPrice ||
-    parseFloat(buyPrice.replace(",", ".")) ||
+    parseArNumber(buyPrice) ||
     0;
   const numQuantity = isDirectTotalMode
     ? 1
-    : parseFloat(quantity.replace(",", ".")) || 0;
+    : parseArNumber(quantity) || 0;
   const estimatedTotal = numQuantity * currentUnitVal;
-  const numBuyPrice = parseFloat(buyPrice.replace(",", ".")) || 0;
+  const numBuyPrice = parseArNumber(buyPrice) || 0;
   const estimatedCost = numBuyPrice > 0 ? numQuantity * numBuyPrice : 0;
   const estimatedDiff =
     estimatedCost > 0 && estimatedTotal > 0 ? estimatedTotal - estimatedCost : null;
@@ -936,8 +951,7 @@ export function PersonalInvestmentModal({
                     type="button"
                     onClick={() => {
                       triggerHaptic(6);
-                      const ref =
-                        parseFloat(manualPrice.replace(",", ".")) || null;
+                      const ref = parseArNumber(manualPrice) || null;
                       lookupFciQuote(name || ticker, ref, true);
                     }}
                     disabled={isLoadingFciQuote || (!name.trim() && !ticker.trim())}
@@ -1034,20 +1048,19 @@ export function PersonalInvestmentModal({
                       <span className="absolute left-2.5 top-2 text-zinc-400 text-xs font-bold">
                         $
                       </span>
-                      <input
-                        type="number"
-                        step="any"
+                      <FormattedNumberInput
+                        maxDecimals={2}
                         value={
                           fciDepositAmount ||
                           (valuationMode === "total" ? manualPrice : "")
                         }
-                        onChange={(e) => {
-                          setFciDepositAmount(e.target.value);
+                        onValueChange={(val) => {
+                          setFciDepositAmount(val);
                           if (valuationMode === "total") {
-                            setManualPrice(e.target.value);
+                            setManualPrice(val);
                           }
                         }}
-                        placeholder="Ej: 500000"
+                        placeholder="Ej: 500.000"
                         className="w-full bg-black/60 border border-white/[0.12] rounded-xl pl-6 pr-2.5 py-1.5 text-xs font-mono font-bold text-white focus:outline-none focus:border-indigo-400"
                       />
                     </div>
@@ -1061,20 +1074,20 @@ export function PersonalInvestmentModal({
                       <span className="absolute left-2.5 top-2 text-zinc-400 text-xs font-bold">
                         $
                       </span>
-                      <input
-                        type="number"
-                        step="any"
+                      <FormattedNumberInput
+                        maxDecimals={6}
                         value={
                           fciCustomVcp ||
                           (fciLiveQuote
-                            ? String(
+                            ? formatNumberToAr(
                                 fciLiveQuote.recommendedVcp ||
-                                  fciLiveQuote.vcpUnit
+                                  fciLiveQuote.vcpUnit,
+                                { maxDecimals: 6 }
                               )
                             : "")
                         }
-                        onChange={(e) => setFciCustomVcp(e.target.value)}
-                        placeholder="Ej: 2.4567"
+                        onValueChange={setFciCustomVcp}
+                        placeholder="Ej: 2,4567"
                         className="w-full bg-black/60 border border-white/[0.12] rounded-xl pl-6 pr-2.5 py-1.5 text-xs font-mono font-bold text-white focus:outline-none focus:border-indigo-400"
                       />
                     </div>
@@ -1194,7 +1207,9 @@ export function PersonalInvestmentModal({
                     setQuantity("");
                   }
                   if (fciLiveQuote && fciLiveQuote.vcpUnit > 0) {
-                    setManualPrice(String(fciLiveQuote.vcpUnit));
+                    setManualPrice(
+                      formatNumberToAr(fciLiveQuote.vcpUnit, { maxDecimals: 6 })
+                    );
                   }
                 }}
                 className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition ${
@@ -1210,14 +1225,22 @@ export function PersonalInvestmentModal({
                 onClick={() => {
                   triggerHaptic(6);
                   if (valuationMode === "units") {
-                    const q = parseFloat(quantity.replace(",", ".")) || 1;
-                    const mp = parseFloat(manualPrice.replace(",", ".")) || 0;
-                    const bp = parseFloat(buyPrice.replace(",", ".")) || 0;
+                    const q = parseArNumber(quantity) || 1;
+                    const mp = parseArNumber(manualPrice) || 0;
+                    const bp = parseArNumber(buyPrice) || 0;
                     if (mp > 0 && q !== 1) {
-                      setManualPrice(String(Math.round(q * mp * 100) / 100));
+                      setManualPrice(
+                        formatNumberToAr(Math.round(q * mp * 100) / 100, {
+                          maxDecimals: 2,
+                        })
+                      );
                     }
                     if (bp > 0 && q !== 1) {
-                      setBuyPrice(String(Math.round(q * bp * 100) / 100));
+                      setBuyPrice(
+                        formatNumberToAr(Math.round(q * bp * 100) / 100, {
+                          maxDecimals: 2,
+                        })
+                      );
                     }
                     setQuantity("1");
                   }
@@ -1241,12 +1264,11 @@ export function PersonalInvestmentModal({
                 <label className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider block mb-1">
                   Saldo Actual ({currency === "USD" ? "u$s" : "$"})
                 </label>
-                <input
-                  type="number"
-                  step="any"
+                <FormattedNumberInput
+                  maxDecimals={2}
                   value={manualPrice}
-                  onChange={(e) => setManualPrice(e.target.value)}
-                  placeholder="Ej: 850000"
+                  onValueChange={setManualPrice}
+                  placeholder="Ej: 850.000"
                   required
                   className="w-full bg-zinc-900 border border-emerald-500/40 rounded-xl px-3 py-2.5 text-sm font-mono font-bold text-white focus:outline-none focus:border-emerald-400"
                 />
@@ -1256,11 +1278,10 @@ export function PersonalInvestmentModal({
                 <label className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider block mb-1">
                   Invertido Inicial (Opc.)
                 </label>
-                <input
-                  type="number"
-                  step="any"
+                <FormattedNumberInput
+                  maxDecimals={2}
                   value={buyPrice}
-                  onChange={(e) => setBuyPrice(e.target.value)}
+                  onValueChange={setBuyPrice}
                   placeholder="Para ver ganancia"
                   className="w-full bg-zinc-900 border border-white/[0.1] rounded-xl px-3 py-2.5 text-sm font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
                 />
@@ -1275,12 +1296,11 @@ export function PersonalInvestmentModal({
                       ? "Cant. Cuotapartes"
                       : "Cantidad (Nominales)"}
                   </label>
-                  <input
-                    type="number"
-                    step="any"
+                  <FormattedNumberInput
+                    maxDecimals={6}
                     value={quantity}
-                    onChange={(e) => setQuantity(e.target.value)}
-                    placeholder={assetType === "FCI" ? "Ej: 1250.45" : "Ej: 10"}
+                    onValueChange={setQuantity}
+                    placeholder={assetType === "FCI" ? "Ej: 1.250,45" : "Ej: 10"}
                     required
                     className="w-full bg-zinc-900 border border-white/[0.1] rounded-xl px-3 py-2.5 text-sm font-mono font-bold text-white focus:outline-none focus:border-indigo-500"
                   />
@@ -1292,11 +1312,10 @@ export function PersonalInvestmentModal({
                       ? "VCP Compra (Opc.)"
                       : "Precio Compra (Opc.)"}
                   </label>
-                  <input
-                    type="number"
-                    step="any"
+                  <FormattedNumberInput
+                    maxDecimals={6}
                     value={buyPrice}
-                    onChange={(e) => setBuyPrice(e.target.value)}
+                    onValueChange={setBuyPrice}
                     placeholder="Opcional P&L"
                     className="w-full bg-zinc-900 border border-white/[0.1] rounded-xl px-3 py-2.5 text-sm font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
                   />
@@ -1312,11 +1331,10 @@ export function PersonalInvestmentModal({
                         })`
                       : "Precio Unitario Actual (Manual)"}
                   </label>
-                  <input
-                    type="number"
-                    step="any"
+                  <FormattedNumberInput
+                    maxDecimals={6}
                     value={manualPrice}
-                    onChange={(e) => setManualPrice(e.target.value)}
+                    onValueChange={setManualPrice}
                     placeholder="Valor actual por unidad / cuotaparte"
                     className="w-full bg-zinc-900 border border-emerald-500/40 rounded-xl px-3 py-2 text-sm font-mono font-bold text-white focus:outline-none focus:border-emerald-400"
                   />

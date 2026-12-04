@@ -1,31 +1,57 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   CategoryIcon,
   PieChart,
   TrendingUp,
-  AlertCircle,
   Sparkles,
-  User,
   Users,
-  Wallet,
   PiggyBank,
   Check,
   ArrowRight,
   Settings,
   Lock,
   Unlock,
+  Layers,
 } from "./ui/icons";
 import { triggerHaptic } from "@/lib/haptics";
+import {
+  computeBudgetPaceMetric,
+  computeDeltaPct,
+  splitCommittedVsVariable,
+} from "@/lib/analytics-helpers";
+import {
+  getMonthlyComparisonAction,
+  MonthlyComparisonResult,
+} from "@/app/actions";
+
+const MONTH_NAMES_LOOKUP = [
+  "enero",
+  "febrero",
+  "marzo",
+  "abril",
+  "mayo",
+  "junio",
+  "julio",
+  "agosto",
+  "septiembre",
+  "octubre",
+  "noviembre",
+  "diciembre",
+];
 
 interface ExpenseItem {
   id: string;
   title: string;
   amount: number;
+  date?: Date | string;
   paidBy: { id: string; name: string };
   category: { id: string; name: string; color?: string | null };
   isFromPoolFund: boolean;
+  recurringExpenseId?: string | null;
+  installmentNumber?: number | null;
+  totalInstallments?: number | null;
 }
 
 interface MemberBalanceItem {
@@ -40,6 +66,7 @@ interface MemberBalanceItem {
 interface MonthlyAnalyticsViewProps {
   monthName: string;
   year: number;
+  month?: number;
   totalSpent: number;
   totalAvailablePool: number;
   remainingPool: number;
@@ -56,9 +83,40 @@ interface MonthlyAnalyticsViewProps {
   onCloseOrReopenMonth?: () => void;
 }
 
+function DeltaBadge({
+  deltaPct,
+  prevLabel,
+}: {
+  deltaPct: number | null;
+  prevLabel?: string;
+}) {
+  if (deltaPct === null) return null;
+  if (deltaPct === 0) {
+    return (
+      <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-white/[0.06] text-zinc-400 tabular-nums">
+        = {prevLabel ? `vs ${prevLabel}` : ""}
+      </span>
+    );
+  }
+  const isHigher = deltaPct > 0;
+  return (
+    <span
+      className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+        isHigher
+          ? "bg-rose-500/15 text-rose-300 border border-rose-500/25"
+          : "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
+      }`}
+    >
+      {isHigher ? "↑" : "↓"} {Math.abs(deltaPct)}%
+      {prevLabel ? ` vs ${prevLabel}` : ""}
+    </span>
+  );
+}
+
 export function MonthlyAnalyticsView({
   monthName,
   year,
+  month,
   totalSpent,
   totalAvailablePool,
   remainingPool,
@@ -74,38 +132,83 @@ export function MonthlyAnalyticsView({
   onOpenSalaryModal,
   onCloseOrReopenMonth,
 }: MonthlyAnalyticsViewProps) {
+  const resolvedMonth = useMemo(() => {
+    if (month && month >= 1 && month <= 12) return month;
+    const idx = MONTH_NAMES_LOOKUP.indexOf(monthName.trim().toLowerCase());
+    return idx >= 0 ? idx + 1 : new Date().getMonth() + 1;
+  }, [month, monthName]);
+
+  const [comparison, setComparison] = useState<MonthlyComparisonResult | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getMonthlyComparisonAction({
+      scope: "hogar",
+      year,
+      month: resolvedMonth,
+    })
+      .then((res) => {
+        if (active) setComparison(res);
+      })
+      .catch((err) => {
+        console.warn("Error cargando comparativa mensual hogar:", err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [year, resolvedMonth]);
+
   // Agrupar gastos por categoría
-  const categoryTotals: Record<string, { name: string; amount: number; count: number; color?: string | null }> = {};
+  const sortedCategories = useMemo(() => {
+    const categoryTotals: Record<
+      string,
+      { name: string; amount: number; count: number; color?: string | null }
+    > = {};
 
-  for (const exp of expenses) {
-    const catName = exp.category.name;
-    if (!categoryTotals[catName]) {
-      categoryTotals[catName] = {
-        name: catName,
-        amount: 0,
-        count: 0,
-        color: exp.category.color,
-      };
+    for (const exp of expenses) {
+      const catName = exp.category.name;
+      if (!categoryTotals[catName]) {
+        categoryTotals[catName] = {
+          name: catName,
+          amount: 0,
+          count: 0,
+          color: exp.category.color,
+        };
+      }
+      categoryTotals[catName].amount += exp.amount;
+      categoryTotals[catName].count += 1;
     }
-    categoryTotals[catName].amount += exp.amount;
-    categoryTotals[catName].count += 1;
-  }
 
-  const sortedCategories = Object.values(categoryTotals).sort((a, b) => b.amount - a.amount);
+    return Object.values(categoryTotals).sort((a, b) => b.amount - a.amount);
+  }, [expenses]);
 
-  // Agrupar gastos por pagador (Agus vs Pareja)
-  const payerTotals: Record<string, { name: string; amount: number }> = {};
-  for (const u of users) {
-    payerTotals[u.id] = { name: u.name, amount: 0 };
-  }
+  // Fijos y Esenciales (cuotas, recurrentes, alquiler, expensas, servicios) vs Variables
+  const structureSplit = useMemo(
+    () => splitCommittedVsVariable(expenses),
+    [expenses]
+  );
 
-  for (const exp of expenses) {
-    if (payerTotals[exp.paidBy.id]) {
-      payerTotals[exp.paidBy.id].amount += exp.amount;
-    }
-  }
+  // Top 3 gastos más grandes del mes
+  const topExpenses = useMemo(() => {
+    return [...expenses].sort((a, b) => b.amount - a.amount).slice(0, 3);
+  }, [expenses]);
 
-  const averageExpense = expenses.length > 0 ? Math.round(totalSpent / expenses.length) : 0;
+  // Disponible por día (mes en curso abierto) o Tasa de ahorro (mes cerrado/pasado)
+  const paceMetric = useMemo(
+    () =>
+      computeBudgetPaceMetric({
+        year,
+        month: resolvedMonth,
+        remainingPool,
+        totalAvailablePool,
+        isClosed,
+      }),
+    [year, resolvedMonth, remainingPool, totalAvailablePool, isClosed]
+  );
+
+  const totalDeltaPct = comparison
+    ? computeDeltaPct(totalSpent, comparison.prevTotalSpent)
+    : null;
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -117,13 +220,23 @@ export function MonthlyAnalyticsView({
             Análisis de {monthName} {year}
           </span>
           <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-white/[0.08] text-white font-bold border border-white/[0.12] tabular-nums">
-            {expenses.length} gastos
+            {expenses.length} {expenses.length === 1 ? "gasto" : "gastos"}
           </span>
         </div>
 
         <div className="grid grid-cols-2 gap-3 mb-4">
           <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-3.5 shadow-sm">
-            <span className="text-[11px] font-medium text-zinc-300 block">Total Gastado</span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-medium text-zinc-300 block">
+                Total Gastado
+              </span>
+              {totalSpent > 0 && comparison && comparison.prevTotalSpent > 0 && (
+                <DeltaBadge
+                  deltaPct={totalDeltaPct}
+                  prevLabel={comparison.prevMonthShortLabel}
+                />
+              )}
+            </div>
             <span className="text-xl font-bold text-white mt-1 block font-mono tabular-nums">
               ${Math.round(totalSpent).toLocaleString("es-AR")}
             </span>
@@ -133,13 +246,47 @@ export function MonthlyAnalyticsView({
           </div>
 
           <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-3.5 shadow-sm">
-            <span className="text-[11px] font-medium text-zinc-300 block">Ticket Promedio</span>
-            <span className="text-xl font-bold text-white mt-1 block font-mono tabular-nums">
-              ${averageExpense.toLocaleString("es-AR")}
-            </span>
-            <span className="text-[10px] text-zinc-400 font-medium block mt-0.5">
-              por cada compra
-            </span>
+            {paceMetric.mode === "daily" ? (
+              <>
+                <span className="text-[11px] font-medium text-zinc-300 block">
+                  Disponible por día
+                </span>
+                <span
+                  className={`text-xl font-bold mt-1 block font-mono tabular-nums ${
+                    paceMetric.isOverBudget ? "text-rose-400" : "text-emerald-400"
+                  }`}
+                >
+                  ${paceMetric.amountPerDay.toLocaleString("es-AR")}
+                </span>
+                <span className="text-[10px] text-zinc-400 font-medium block mt-0.5 tabular-nums">
+                  {paceMetric.isOverBudget
+                    ? "Presupuesto excedido"
+                    : `quedan ${paceMetric.daysLeft} ${
+                        paceMetric.daysLeft === 1 ? "día" : "días"
+                      }`}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-[11px] font-medium text-zinc-300 block">
+                  Tasa de Ahorro
+                </span>
+                <span
+                  className={`text-xl font-bold mt-1 block font-mono tabular-nums ${
+                    paceMetric.savingsPct >= 0
+                      ? "text-emerald-400"
+                      : "text-rose-400"
+                  }`}
+                >
+                  {paceMetric.savingsPct}%
+                </span>
+                <span className="text-[10px] text-zinc-400 font-medium block mt-0.5 font-mono tabular-nums">
+                  {paceMetric.remainingPool >= 0
+                    ? `$${Math.round(paceMetric.remainingPool).toLocaleString("es-AR")} remanente`
+                    : `$${Math.round(Math.abs(paceMetric.remainingPool)).toLocaleString("es-AR")} excedido`}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -159,13 +306,13 @@ export function MonthlyAnalyticsView({
               </p>
             ) : (
               <p>
-                <strong className="text-amber-300">Atención:</strong> Los gastos superaron el presupuesto común ({contributionPct}%). Convendría revisar categorías secundarias.
+                <strong className="text-amber-300">Atención:</strong> Los gastos superaron el presupuesto común ({contributionPct}%). Convendría revisar categorías variables.
               </p>
             )}
           </div>
         </div>
 
-        {/* Banner Remanente para Invertir en FCI (movido desde pantalla principal) */}
+        {/* Banner Remanente para Invertir en FCI */}
         {onOpenFCIModal && (
           <div className="mt-3.5">
             {investedInFCI > 0 && remainingPool === 0 ? (
@@ -272,10 +419,82 @@ export function MonthlyAnalyticsView({
         )}
       </div>
 
+      {/* Fijos y Esenciales vs. Variables */}
+      {expenses.length > 0 && (
+        <div className="super-card rounded-3xl p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-blue-400" />
+              Fijos y Esenciales vs. Variables
+            </h3>
+            <span className="text-[10px] text-zinc-400 font-medium">
+              Estructura del mes
+            </span>
+          </div>
+
+          <div className="w-full h-2.5 rounded-full overflow-hidden bg-zinc-800/90 border border-white/[0.08] flex mb-3.5">
+            {structureSplit.committedPct > 0 && (
+              <div
+                className="h-full bg-blue-500 transition-all duration-300"
+                style={{ width: `${structureSplit.committedPct}%` }}
+              />
+            )}
+            {structureSplit.variablePct > 0 && (
+              <div
+                className="h-full bg-amber-400 transition-all duration-300"
+                style={{ width: `${structureSplit.variablePct}%` }}
+              />
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-blue-950/25 border border-blue-500/25 rounded-2xl p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-blue-300 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-blue-400" />
+                  Fijos y Esenciales
+                </span>
+                <span className="text-[11px] font-bold text-blue-200 tabular-nums">
+                  {structureSplit.committedPct}%
+                </span>
+              </div>
+              <span className="text-base font-bold text-white block mt-1 font-mono tabular-nums">
+                ${Math.round(structureSplit.committedAmount).toLocaleString("es-AR")}
+              </span>
+              <span className="text-[10px] text-zinc-400 block mt-0.5">
+                {structureSplit.committedCount} · alquiler, expensas, servicios, cuotas
+              </span>
+            </div>
+
+            <div className="bg-amber-950/20 border border-amber-500/25 rounded-2xl p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                  Variables
+                </span>
+                <span className="text-[11px] font-bold text-amber-200 tabular-nums">
+                  {structureSplit.variablePct}%
+                </span>
+              </div>
+              <span className="text-base font-bold text-white block mt-1 font-mono tabular-nums">
+                ${Math.round(structureSplit.variableAmount).toLocaleString("es-AR")}
+              </span>
+              <span className="text-[10px] text-zinc-400 block mt-0.5">
+                {structureSplit.variableCount} · compras del día a día
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Remanente y Balance por Persona (Augusto & Agus) */}
       {memberBalances.length >= 2 && (() => {
-        const memberAugusto = memberBalances.find((m) => m.name.toLowerCase().includes("augusto")) || memberBalances[0];
-        const memberAgus = memberBalances.find((m) => !m.name.toLowerCase().includes("augusto")) || memberBalances[1];
+        const memberAugusto =
+          memberBalances.find((m) => m.name.toLowerCase().includes("augusto")) ||
+          memberBalances[0];
+        const memberAgus =
+          memberBalances.find((m) => !m.name.toLowerCase().includes("augusto")) ||
+          memberBalances[1];
 
         const members = [
           {
@@ -302,7 +521,7 @@ export function MonthlyAnalyticsView({
                 Remanente por Persona
               </h3>
               <span className="text-[10px] font-semibold text-zinc-400 px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.08]">
-                Aporte {contributionPct}% c/u
+                Meta {contributionPct}% c/u
               </span>
             </div>
 
@@ -382,11 +601,70 @@ export function MonthlyAnalyticsView({
         );
       })()}
 
-      {/* Desglose por Categorías */}
+      {/* Top 3 gastos más grandes del mes */}
+      {topExpenses.length > 0 && (
+        <div className="super-card rounded-3xl p-5">
+          <div className="flex items-center justify-between mb-3.5">
+            <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+              <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
+              Mayores Gastos del Mes
+            </h3>
+            <span className="text-[10px] text-zinc-400 font-medium">
+              Top {topExpenses.length}
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            {topExpenses.map((exp, idx) => {
+              const pct = totalSpent > 0 ? Math.round((exp.amount / totalSpent) * 100) : 0;
+              return (
+                <div
+                  key={exp.id}
+                  className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.06]"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-5 h-5 rounded-full bg-white/[0.07] text-[10px] font-bold text-zinc-300 flex items-center justify-center shrink-0 tabular-nums">
+                      {idx + 1}
+                    </span>
+                    <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0">
+                      <CategoryIcon name={exp.category.name} className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-xs font-semibold text-white block truncate">
+                        {exp.title}
+                      </span>
+                      <span className="text-[10px] text-zinc-400 block truncate">
+                        {exp.category.name} · {exp.paidBy.name}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="text-xs font-bold text-white font-mono tabular-nums block">
+                      ${Math.round(exp.amount).toLocaleString("es-AR")}
+                    </span>
+                    <span className="text-[10px] text-zinc-400 tabular-nums">
+                      {pct}% del mes
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Desglose por Categorías con variación vs mes anterior */}
       <div className="super-card rounded-3xl p-5">
-        <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider mb-4">
-          Gastos por Categoría
-        </h3>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
+            Gastos por Categoría
+          </h3>
+          {comparison && comparison.prevTotalSpent > 0 && (
+            <span className="text-[10px] text-zinc-400 font-medium">
+              vs. {comparison.prevMonthShortLabel}
+            </span>
+          )}
+        </div>
 
         {sortedCategories.length === 0 ? (
           <p className="text-xs text-zinc-400 italic py-2">Sin gastos en este período.</p>
@@ -394,22 +672,29 @@ export function MonthlyAnalyticsView({
           <div className="space-y-3.5">
             {sortedCategories.map((cat) => {
               const pctOfTotal = totalSpent > 0 ? (cat.amount / totalSpent) * 100 : 0;
+              const prevCatAmount = comparison?.prevByCategory[cat.name] ?? 0;
+              const catDelta = comparison
+                ? computeDeltaPct(cat.amount, prevCatAmount)
+                : null;
 
               return (
                 <div key={cat.name} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200">
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0">
                         <CategoryIcon name={cat.name} className="w-3.5 h-3.5" />
                       </div>
-                      <span className="font-semibold text-white">{cat.name}</span>
-                      <span className="text-zinc-400 text-[10px]">({cat.count})</span>
+                      <span className="font-semibold text-white truncate">{cat.name}</span>
+                      <span className="text-zinc-400 text-[10px] shrink-0">({cat.count})</span>
                     </div>
-                    <div className="text-right">
-                      <span className="font-bold text-white mr-2 font-mono tabular-nums">
+                    <div className="flex items-center gap-2 shrink-0">
+                      {catDelta !== null && <DeltaBadge deltaPct={catDelta} />}
+                      <span className="font-bold text-white font-mono tabular-nums">
                         ${Math.round(cat.amount).toLocaleString("es-AR")}
                       </span>
-                      <span className="text-zinc-300 font-bold tabular-nums">{Math.round(pctOfTotal)}%</span>
+                      <span className="text-zinc-300 font-bold tabular-nums w-8 text-right">
+                        {Math.round(pctOfTotal)}%
+                      </span>
                     </div>
                   </div>
 
@@ -424,43 +709,6 @@ export function MonthlyAnalyticsView({
             })}
           </div>
         )}
-      </div>
-
-      {/* Desglose por Pagador (Agus vs Pareja) */}
-      <div className="super-card rounded-3xl p-5">
-        <h3 className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-3">
-          ¿Quién desembolsó más?
-        </h3>
-
-        <div className="space-y-3">
-          {Object.entries(payerTotals).map(([key, data]) => {
-            const pct = totalSpent > 0 ? (data.amount / totalSpent) * 100 : 0;
-            const isAugusto = data.name.toLowerCase().includes("augusto");
-
-            return (
-              <div key={key} className="space-y-1.5">
-                <div className="flex justify-between text-xs">
-                  <span className="text-zinc-200 font-semibold flex items-center gap-1.5">
-                    <span className={`w-2 h-2 rounded-full ${isAugusto ? "bg-blue-500" : "bg-rose-500"}`} />
-                    {data.name}
-                  </span>
-                  <span className="text-white font-semibold font-mono tabular-nums">
-                    ${Math.round(data.amount).toLocaleString("es-AR")}{" "}
-                    <span className="text-zinc-500 font-normal">({Math.round(pct)}%)</span>
-                  </span>
-                </div>
-                <div className="w-full bg-zinc-800/80 h-2 rounded-full overflow-hidden p-0.5 border border-white/[0.04]">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      isAugusto ? "bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.5)]" : "bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.5)]"
-                    }`}
-                    style={{ width: `${Math.max(2, pct)}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
       </div>
     </div>
   );

@@ -4,6 +4,8 @@ import React, { useState, useEffect } from "react";
 import { X, Check, Trash2, Target, Sparkles } from "lucide-react";
 import { InvestmentPocket, POCKET_COLOR_MAP } from "@/lib/investment-pockets";
 import { triggerHaptic } from "@/lib/haptics";
+import { FormattedNumberInput } from "./ui/FormattedNumberInput";
+import { formatNumberToAr, parseArNumber } from "@/lib/number-format";
 
 interface PocketManagerModalProps {
   isOpen: boolean;
@@ -51,7 +53,9 @@ export function PocketManagerModal({
       setIcon(pocketToEdit.icon || "💰");
       setColor(pocketToEdit.color || "indigo");
       setTargetAmount(
-        pocketToEdit.targetAmountArs ? String(pocketToEdit.targetAmountArs) : ""
+        pocketToEdit.targetAmountArs
+          ? formatNumberToAr(pocketToEdit.targetAmountArs, { maxDecimals: 0 })
+          : ""
       );
       setPriority(
         typeof pocketToEdit.priority === "number" ? pocketToEdit.priority : 3
@@ -77,7 +81,7 @@ export function PocketManagerModal({
     }
 
     const cleanTarget = targetAmount.trim()
-      ? parseFloat(targetAmount.replace(/\./g, "").replace(",", "."))
+      ? parseArNumber(targetAmount)
       : undefined;
 
     const id =
@@ -280,11 +284,10 @@ export function PocketManagerModal({
             </label>
             <div className="relative">
               <span className="absolute left-3 top-2.5 text-zinc-400 font-bold text-sm">$</span>
-              <input
-                type="text"
-                inputMode="numeric"
+              <FormattedNumberInput
+                allowDecimals={false}
                 value={targetAmount}
-                onChange={(e) => setTargetAmount(e.target.value)}
+                onValueChange={setTargetAmount}
                 placeholder="ej: 5.000.000"
                 className="w-full py-2.5 pl-7 pr-3 rounded-xl bg-zinc-900/90 border border-white/[0.1] text-white font-mono text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />

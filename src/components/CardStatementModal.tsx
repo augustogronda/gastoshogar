@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 import { CreditCard, X, Check, Calendar, AlertCircle } from "./ui/icons";
 import { updateCardStatementAction } from "@/app/actions";
 import { triggerHaptic } from "@/lib/haptics";
+import { FormattedNumberInput } from "./ui/FormattedNumberInput";
+import { formatNumberToAr, parseArNumber } from "@/lib/number-format";
 
 interface CardStatementModalProps {
   isOpen: boolean;
@@ -62,10 +64,14 @@ export function CardStatementModal({
   useEffect(() => {
     if (cardData) {
       setStatementAmount(
-        cardData.period.statementAmount ? String(cardData.period.statementAmount) : ""
+        cardData.period.statementAmount
+          ? formatNumberToAr(cardData.period.statementAmount, { maxDecimals: 2 })
+          : ""
       );
       setStatementAmountUsd(
-        cardData.period.statementAmountUsd ? String(cardData.period.statementAmountUsd) : ""
+        cardData.period.statementAmountUsd
+          ? formatNumberToAr(cardData.period.statementAmountUsd, { maxDecimals: 2 })
+          : ""
       );
 
       // Formatear fechas a YYYY-MM-DD para input date sin desfasajes de zona horaria
@@ -102,8 +108,8 @@ export function CardStatementModal({
     if (!cardData) return;
 
     setErrorMsg(null);
-    const cleanAmount = parseFloat(statementAmount.replace(",", ".")) || 0;
-    const cleanAmountUsd = parseFloat(statementAmountUsd.replace(",", ".")) || 0;
+    const cleanAmount = parseArNumber(statementAmount) || 0;
+    const cleanAmountUsd = parseArNumber(statementAmountUsd) || 0;
 
     // Convertir YYYY-MM-DD a ISO UTC mediodía para que la vista optimista sea inmediata y exacta
     const toMiddayIso = (val: string) => {
@@ -204,11 +210,10 @@ export function CardStatementModal({
               <label className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider block mb-1">
                 Total a Pagar ($ ARS)
               </label>
-              <input
-                type="number"
-                step="any"
+              <FormattedNumberInput
+                maxDecimals={2}
                 value={statementAmount}
-                onChange={(e) => setStatementAmount(e.target.value)}
+                onValueChange={setStatementAmount}
                 placeholder="0"
                 className="w-full bg-zinc-900 border border-white/[0.1] rounded-xl px-3 py-2 text-sm font-mono font-bold text-white focus:outline-none focus:border-indigo-500"
               />
@@ -218,11 +223,10 @@ export function CardStatementModal({
               <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider block mb-1">
                 Consumos en USD (u$s)
               </label>
-              <input
-                type="number"
-                step="any"
+              <FormattedNumberInput
+                maxDecimals={2}
                 value={statementAmountUsd}
-                onChange={(e) => setStatementAmountUsd(e.target.value)}
+                onValueChange={setStatementAmountUsd}
                 placeholder="0 (opcional)"
                 className="w-full bg-zinc-900 border border-white/[0.1] rounded-xl px-3 py-2 text-sm font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
               />

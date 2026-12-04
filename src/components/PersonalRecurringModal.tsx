@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { X, CreditCard, Repeat } from "./ui/icons";
 import { createPersonalRecurringExpenseAction } from "@/app/actions";
 import { triggerHaptic } from "@/lib/haptics";
+import { FormattedNumberInput } from "./ui/FormattedNumberInput";
+import { parseArNumber } from "@/lib/number-format";
 
 interface Category {
   id: string;
@@ -72,7 +74,7 @@ export function PersonalRecurringModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const amountVal = parseFloat(installmentAmount);
+    const amountVal = parseArNumber(installmentAmount);
     if (!title || !amountVal || amountVal <= 0) {
       alert("Completá el título y el monto de la cuota mensual.");
       return;
@@ -204,13 +206,12 @@ export function PersonalRecurringModal({
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-400 font-mono text-xl font-bold">
                 $
               </span>
-              <input
-                type="number"
-                step="any"
+              <FormattedNumberInput
+                maxDecimals={2}
                 required
                 placeholder="0"
                 value={installmentAmount}
-                onChange={(e) => setInstallmentAmount(e.target.value)}
+                onValueChange={setInstallmentAmount}
                 className="w-full bg-white/[0.04] border border-white/[0.12] rounded-2xl py-3 pl-9 pr-4 text-white text-xl font-bold font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-purple-500"
               />
             </div>

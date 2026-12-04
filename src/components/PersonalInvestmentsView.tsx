@@ -24,6 +24,8 @@ import { PersonalInvestmentModal } from "./PersonalInvestmentModal";
 import { PocketManagerModal } from "./PocketManagerModal";
 import { SetTargetModal } from "./SetTargetModal";
 import { PocketPriorityModal } from "./PocketPriorityModal";
+import { FormattedNumberInput } from "./ui/FormattedNumberInput";
+import { formatNumberToAr, parseArNumber } from "@/lib/number-format";
 import {
   deletePersonalInvestmentAction,
   deleteSharedInvestmentAction,
@@ -501,13 +503,15 @@ export function PersonalInvestmentsView({
 
     setQuickEditId(inv.id);
     setQuickValuationMode(isDirect ? "total" : "units");
-    setQuickQuantity(String(inv.quantity));
+    setQuickQuantity(formatNumberToAr(inv.quantity, { maxDecimals: 6 }));
     setQuickManualPrice(
       inv.manualPrice
-        ? String(inv.manualPrice)
-        : String(inv.currentPrice || "")
+        ? formatNumberToAr(inv.manualPrice, { maxDecimals: 6 })
+        : formatNumberToAr(inv.currentPrice, { maxDecimals: 6 })
     );
-    setQuickBuyPrice(inv.buyPrice ? String(inv.buyPrice) : "");
+    setQuickBuyPrice(
+      inv.buyPrice ? formatNumberToAr(inv.buyPrice, { maxDecimals: 6 }) : ""
+    );
     setQuickNotes(cleanNotes);
     setQuickPocketId(pocket.id);
     setQuickFciQuote(null);
@@ -518,7 +522,7 @@ export function PersonalInvestmentsView({
     setIsLoadingQuickFci(true);
     try {
       const currentAmount =
-        parseFloat(quickManualPrice.replace(",", ".")) ||
+        parseArNumber(quickManualPrice) ||
         inv.manualPrice ||
         inv.totalValuationArs ||
         0;
@@ -532,17 +536,18 @@ export function PersonalInvestmentsView({
           if (quickValuationMode === "total" || inv.quantity === 1) {
             const deposit = currentAmount > 0 ? currentAmount : (inv.totalValuationArs || 0);
             if (deposit > 0) {
-              const calcQty = (deposit / vcp).toFixed(4);
+              const calcQty = formatNumberToAr(deposit / vcp, { maxDecimals: 4 });
+              const formattedVcp = formatNumberToAr(vcp, { maxDecimals: 6 });
               setQuickQuantity(calcQty);
-              setQuickManualPrice(String(vcp));
-              if (!quickBuyPrice) setQuickBuyPrice(String(vcp));
+              setQuickManualPrice(formattedVcp);
+              if (!quickBuyPrice) setQuickBuyPrice(formattedVcp);
               setQuickValuationMode("units");
             } else {
               setQuickValuationMode("units");
-              setQuickManualPrice(String(vcp));
+              setQuickManualPrice(formatNumberToAr(vcp, { maxDecimals: 6 }));
             }
           } else {
-            setQuickManualPrice(String(vcp));
+            setQuickManualPrice(formatNumberToAr(vcp, { maxDecimals: 6 }));
           }
         }
       } else {
@@ -567,12 +572,12 @@ export function PersonalInvestmentsView({
 
     const newQty = isDirectBalance
       ? 1
-      : parseFloat(quickQuantity.replace(",", ".")) || inv.quantity;
+      : parseArNumber(quickQuantity) || inv.quantity;
     const newManual = quickManualPrice
-      ? parseFloat(quickManualPrice.replace(",", "."))
+      ? parseArNumber(quickManualPrice)
       : null;
     const newBuy = quickBuyPrice
-      ? parseFloat(quickBuyPrice.replace(",", "."))
+      ? parseArNumber(quickBuyPrice)
       : null;
 
     setIsSavingQuick(true);
@@ -911,7 +916,12 @@ export function PersonalInvestmentsView({
               </span>
               <div className="flex items-center gap-2">
                 <span className="font-mono font-extrabold text-white text-xs">
-                  {targetProgress?.toFixed(1)}%
+                  {targetProgress !== null && targetProgress !== undefined
+                    ? `${targetProgress.toLocaleString("es-AR", {
+                        minimumFractionDigits: 1,
+                        maximumFractionDigits: 1,
+                      })}%`
+                    : "%"}
                 </span>
                 <button
                   type="button"
@@ -1006,7 +1016,10 @@ export function PersonalInvestmentsView({
               </span>
               <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-white/[0.08] ml-1">
                 {(activePocket ? pocketGainArs : totalGainLossArs) >= 0 ? "+" : ""}
-                {(activePocket ? pocketGainPct : totalGainLossPct).toFixed(1)}%
+                {(activePocket ? pocketGainPct : totalGainLossPct).toLocaleString("es-AR", {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1,
+                })}%
               </span>
             </div>
           </div>
@@ -1451,7 +1464,10 @@ export function PersonalInvestmentsView({
                           }`}
                         >
                           {(inv.gainLossPct || 0) >= 0 ? "+" : ""}
-                          {(inv.gainLossPct || 0).toFixed(1)}%
+                          {(inv.gainLossPct || 0).toLocaleString("es-AR", {
+                            minimumFractionDigits: 1,
+                            maximumFractionDigits: 1,
+                          })}%
                         </span>
                       )}
                     </div>
@@ -1593,7 +1609,7 @@ export function PersonalInvestmentsView({
                                     onClick={() => {
                                       triggerHaptic(6);
                                       const dep =
-                                        parseFloat(quickManualPrice.replace(",", ".")) ||
+                                        parseArNumber(quickManualPrice) ||
                                         inv.totalValuationArs ||
                                         0;
                                       const vcp = quickFciQuote.vcpUnit;
@@ -1602,21 +1618,25 @@ export function PersonalInvestmentsView({
                                         dep > 0 &&
                                         vcp > 0
                                       ) {
-                                        setQuickQuantity((dep / vcp).toFixed(4));
+                                        setQuickQuantity(
+                                          formatNumberToAr(dep / vcp, { maxDecimals: 4 })
+                                        );
                                       }
                                       setQuickValuationMode("units");
-                                      setQuickManualPrice(String(vcp));
+                                      setQuickManualPrice(
+                                        formatNumberToAr(vcp, { maxDecimals: 6 })
+                                      );
                                     }}
                                     className="px-2 py-0.5 rounded bg-emerald-500/25 text-white font-mono font-bold hover:bg-emerald-500/40 transition active:scale-95"
                                   >
-                                    Unit: ${quickFciQuote.vcpUnit}
+                                    Unit: ${formatNumberToAr(quickFciQuote.vcpUnit, { maxDecimals: 6 })}
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => {
                                       triggerHaptic(6);
                                       const dep =
-                                        parseFloat(quickManualPrice.replace(",", ".")) ||
+                                        parseArNumber(quickManualPrice) ||
                                         inv.totalValuationArs ||
                                         0;
                                       const vcp = quickFciQuote.vcpPer1000;
@@ -1625,14 +1645,18 @@ export function PersonalInvestmentsView({
                                         dep > 0 &&
                                         vcp > 0
                                       ) {
-                                        setQuickQuantity((dep / vcp).toFixed(4));
+                                        setQuickQuantity(
+                                          formatNumberToAr(dep / vcp, { maxDecimals: 4 })
+                                        );
                                       }
                                       setQuickValuationMode("units");
-                                      setQuickManualPrice(String(vcp));
+                                      setQuickManualPrice(
+                                        formatNumberToAr(vcp, { maxDecimals: 6 })
+                                      );
                                     }}
                                     className="px-2 py-0.5 rounded bg-white/[0.08] text-zinc-200 font-mono font-bold hover:bg-white/[0.15] transition active:scale-95"
                                   >
-                                    c/1000: ${quickFciQuote.vcpPer1000}
+                                    c/1000: ${formatNumberToAr(quickFciQuote.vcpPer1000, { maxDecimals: 6 })}
                                   </button>
                                 </div>
                               </div>
@@ -1642,10 +1666,10 @@ export function PersonalInvestmentsView({
                                 const vcp = quickFciQuote.recommendedVcp || quickFciQuote.vcpUnit;
                                 const dep =
                                   quickValuationMode === "total"
-                                    ? parseFloat(quickManualPrice.replace(",", ".")) ||
+                                    ? parseArNumber(quickManualPrice) ||
                                       inv.totalValuationArs ||
                                       0
-                                    : (parseFloat(quickQuantity.replace(",", ".")) || 0) * vcp;
+                                    : (parseArNumber(quickQuantity) || 0) * vcp;
                                 const calcQty = dep > 0 && vcp > 0 ? dep / vcp : 0;
 
                                 if (calcQty <= 0) return null;
@@ -1653,7 +1677,7 @@ export function PersonalInvestmentsView({
                                 return (
                                   <div className="pt-1 border-t border-emerald-500/20 flex items-center justify-between gap-2">
                                     <span className="text-[10px] text-zinc-300 truncate">
-                                      ${Math.round(dep).toLocaleString("es-AR")} ÷ ${vcp} ={" "}
+                                      ${Math.round(dep).toLocaleString("es-AR")} ÷ ${formatNumberToAr(vcp, { maxDecimals: 6 })} ={" "}
                                       <strong className="text-emerald-300 font-mono">
                                         {calcQty.toLocaleString("es-AR", {
                                           maximumFractionDigits: 4,
@@ -1666,10 +1690,15 @@ export function PersonalInvestmentsView({
                                         type="button"
                                         onClick={() => {
                                           triggerHaptic(6);
+                                          const formattedVcp = formatNumberToAr(vcp, {
+                                            maxDecimals: 6,
+                                          });
                                           setQuickValuationMode("units");
-                                          setQuickQuantity(calcQty.toFixed(4));
-                                          setQuickManualPrice(String(vcp));
-                                          if (!quickBuyPrice) setQuickBuyPrice(String(vcp));
+                                          setQuickQuantity(
+                                            formatNumberToAr(calcQty, { maxDecimals: 4 })
+                                          );
+                                          setQuickManualPrice(formattedVcp);
+                                          if (!quickBuyPrice) setQuickBuyPrice(formattedVcp);
                                         }}
                                         className="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] shrink-0 active:scale-95 transition"
                                       >
@@ -1694,13 +1723,10 @@ export function PersonalInvestmentsView({
                             <label className="text-[10px] text-zinc-400 block mb-1">
                               Saldo Actual ({inv.currency === "USD" ? "u$s" : "$"})
                             </label>
-                            <input
-                              type="number"
-                              step="any"
+                            <FormattedNumberInput
+                              maxDecimals={2}
                               value={quickManualPrice}
-                              onChange={(e) =>
-                                setQuickManualPrice(e.target.value)
-                              }
+                              onValueChange={setQuickManualPrice}
                               className="w-full bg-black/50 border border-white/[0.15] rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-white focus:outline-none focus:border-indigo-500"
                             />
                           </div>
@@ -1708,11 +1734,10 @@ export function PersonalInvestmentsView({
                             <label className="text-[10px] text-zinc-400 block mb-1">
                               Invertido Inicial
                             </label>
-                            <input
-                              type="number"
-                              step="any"
+                            <FormattedNumberInput
+                              maxDecimals={2}
                               value={quickBuyPrice}
-                              onChange={(e) => setQuickBuyPrice(e.target.value)}
+                              onValueChange={setQuickBuyPrice}
                               placeholder="Opcional"
                               className="w-full bg-black/50 border border-white/[0.15] rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
                             />
@@ -1726,11 +1751,10 @@ export function PersonalInvestmentsView({
                                 ? "Cuotapartes"
                                 : "Cantidad"}
                             </label>
-                            <input
-                              type="number"
-                              step="any"
+                            <FormattedNumberInput
+                              maxDecimals={6}
                               value={quickQuantity}
-                              onChange={(e) => setQuickQuantity(e.target.value)}
+                              onValueChange={setQuickQuantity}
                               className="w-full bg-black/50 border border-white/[0.15] rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-white focus:outline-none focus:border-indigo-500"
                             />
                           </div>
@@ -1740,11 +1764,10 @@ export function PersonalInvestmentsView({
                                 ? "VCP Compra"
                                 : "P. Compra"}
                             </label>
-                            <input
-                              type="number"
-                              step="any"
+                            <FormattedNumberInput
+                              maxDecimals={6}
                               value={quickBuyPrice}
-                              onChange={(e) => setQuickBuyPrice(e.target.value)}
+                              onValueChange={setQuickBuyPrice}
                               placeholder="Opc."
                               className="w-full bg-black/50 border border-white/[0.15] rounded-lg px-2 py-1.5 text-xs font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
                             />
@@ -1755,13 +1778,10 @@ export function PersonalInvestmentsView({
                                 ? "Valor Cuotaparte"
                                 : "P. Actual"}
                             </label>
-                            <input
-                              type="number"
-                              step="any"
+                            <FormattedNumberInput
+                              maxDecimals={6}
                               value={quickManualPrice}
-                              onChange={(e) =>
-                                setQuickManualPrice(e.target.value)
-                              }
+                              onValueChange={setQuickManualPrice}
                               disabled={inv.hasLiveQuote}
                               className="w-full bg-black/50 border border-emerald-500/40 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-white disabled:opacity-50 focus:outline-none focus:border-emerald-400"
                             />

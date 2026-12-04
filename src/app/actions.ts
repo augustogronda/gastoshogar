@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@prisma/client";
 import { ensureDefaultHousehold, invalidateHouseholdCache } from "@/lib/db-init";
 import { calculateMonthlyPool, calculateMonthCloseBreakdown } from "@/lib/finance-engine";
 import { revalidatePath } from "next/cache";
@@ -4062,6 +4063,344 @@ export async function importStatementExpensesAction(payload: {
     };
   }
 }
+
+export interface HogarSearchExpenseResult {
+  id: string;
+  title: string;
+  amount: number;
+  date: Date;
+  paidBy: { id: string; name: string };
+  category: { id: string; name: string; icon?: string | null; color?: string | null };
+  isFromPoolFund: boolean;
+  notes: string | null;
+  recurringExpenseId: string | null;
+  installmentNumber: number | null;
+  totalInstallments: number | null;
+  periodId: string;
+  periodYear: number;
+  periodMonth: number;
+}
+
+export async function searchAllHogarExpensesAction(params: {
+  query: string;
+  paidById?: string;
+  categoryId?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{
+  items: HogarSearchExpenseResult[];
+  totalCount: number;
+  totalAmount: number;
+  hasMore: boolean;
+}> {
+  const cookieStore = await cookies();
+  const loggedUserId = cookieStore.get("auth_user_id")?.value;
+  if (!loggedUserId) {
+    return { items: [], totalCount: 0, totalAmount: 0, hasMore: false };
+  }
+
+  const household = await ensureDefaultHousehold();
+  const trimmed = params.query.trim();
+  const limit = Math.min(Math.max(params.limit ?? 50, 1), 100);
+  const offset = Math.max(params.offset ?? 0, 0);
+
+  if (!trimmed && !params.paidById && !params.categoryId) {
+    return { items: [], totalCount: 0, totalAmount: 0, hasMore: false };
+  }
+
+  const andConditions: Prisma.ExpenseWhereInput[] = [
+    { period: { householdId: household.id } },
+  ];
+
+  if (params.paidById) {
+    andConditions.push({ paidById: params.paidById });
+  }
+  if (params.categoryId) {
+    andConditions.push({ categoryId: params.categoryId });
+  }
+  if (trimmed) {
+    andConditions.push({
+      OR: [
+        { title: { contains: trimmed, mode: "insensitive" } },
+        { notes: { contains: trimmed, mode: "insensitive" } },
+        { category: { name: { contains: trimmed, mode: "insensitive" } } },
+        { paidBy: { name: { contains: trimmed, mode: "insensitive" } } },
+      ],
+    });
+  }
+
+  const where: Prisma.ExpenseWhereInput = { AND: andConditions };
+
+  const [rows, agg] = await Promise.all([
+    prisma.expense.findMany({
+      where,
+      include: {
+        paidBy: { select: { id: true, name: true } },
+        category: { select: { id: true, name: true, icon: true, color: true } },
+        period: { select: { id: true, year: true, month: true } },
+      },
+      orderBy: [
+        { period: { year: "desc" } },
+        { period: { month: "desc" } },
+        { date: "desc" },
+      ],
+      take: limit,
+      skip: offset,
+    }),
+    prisma.expense.aggregate({
+      where,
+      _count: { id: true },
+      _sum: { amount: true },
+    }),
+  ]);
+
+  const totalCount = agg._count.id;
+  const totalAmount = agg._sum.amount ?? 0;
+
+  const items: HogarSearchExpenseResult[] = rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    amount: row.amount,
+    date: row.date,
+    paidBy: row.paidBy,
+    category: row.category,
+    isFromPoolFund: row.isFromPoolFund,
+    notes: row.notes,
+    recurringExpenseId: row.recurringExpenseId,
+    installmentNumber: row.installmentNumber,
+    totalInstallments: row.totalInstallments,
+    periodId: row.period.id,
+    periodYear: row.period.year,
+    periodMonth: row.period.month,
+  }));
+
+  return {
+    items,
+    totalCount,
+    totalAmount,
+    hasMore: offset + items.length < totalCount,
+  };
+}
+
+export interface PersonalSearchExpenseResult {
+  id: string;
+  title: string;
+  amount: number;
+  date: Date;
+  year: number;
+  month: number;
+  categoryId: string | null;
+  category: { id: string; name: string; icon?: string | null; color?: string | null } | null;
+  notes: string | null;
+  personalRecurringId: string | null;
+  installmentNumber: number | null;
+  totalInstallments: number | null;
+}
+
+export async function searchAllPersonalExpensesAction(params: {
+  query: string;
+  categoryId?: string;
+  onlyPendingReview?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<{
+  items: PersonalSearchExpenseResult[];
+  totalCount: number;
+  totalAmount: number;
+  hasMore: boolean;
+}> {
+  const cookieStore = await cookies();
+  const loggedUserId = cookieStore.get("auth_user_id")?.value;
+  if (!loggedUserId) {
+    return { items: [], totalCount: 0, totalAmount: 0, hasMore: false };
+  }
+
+  const trimmed = params.query.trim();
+  const limit = Math.min(Math.max(params.limit ?? 50, 1), 100);
+  const offset = Math.max(params.offset ?? 0, 0);
+
+  if (!trimmed && !params.categoryId && !params.onlyPendingReview) {
+    return { items: [], totalCount: 0, totalAmount: 0, hasMore: false };
+  }
+
+  const andConditions: Prisma.PersonalExpenseWhereInput[] = [
+    { userId: loggedUserId },
+  ];
+
+  if (params.categoryId) {
+    if (params.categoryId === "SIN_CAT") {
+      andConditions.push({ categoryId: null });
+    } else {
+      andConditions.push({ categoryId: params.categoryId });
+    }
+  }
+
+  if (params.onlyPendingReview) {
+    andConditions.push({
+      OR: [
+        { notes: { contains: "[POR_REVISAR]", mode: "insensitive" } },
+        { notes: { contains: "[REVISAR]", mode: "insensitive" } },
+      ],
+    });
+  }
+
+  if (trimmed) {
+    andConditions.push({
+      OR: [
+        { title: { contains: trimmed, mode: "insensitive" } },
+        { notes: { contains: trimmed, mode: "insensitive" } },
+        { category: { name: { contains: trimmed, mode: "insensitive" } } },
+      ],
+    });
+  }
+
+  const where: Prisma.PersonalExpenseWhereInput = { AND: andConditions };
+
+  const [rows, agg] = await Promise.all([
+    prisma.personalExpense.findMany({
+      where,
+      include: {
+        category: { select: { id: true, name: true, icon: true, color: true } },
+      },
+      orderBy: [{ year: "desc" }, { month: "desc" }, { date: "desc" }],
+      take: limit,
+      skip: offset,
+    }),
+    prisma.personalExpense.aggregate({
+      where,
+      _count: { id: true },
+      _sum: { amount: true },
+    }),
+  ]);
+
+  const totalCount = agg._count.id;
+  const totalAmount = agg._sum.amount ?? 0;
+
+  const items: PersonalSearchExpenseResult[] = rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    amount: row.amount,
+    date: row.date,
+    year: row.year,
+    month: row.month,
+    categoryId: row.categoryId,
+    category: row.category,
+    notes: row.notes,
+    personalRecurringId: row.personalRecurringId,
+    installmentNumber: row.installmentNumber,
+    totalInstallments: row.totalInstallments,
+  }));
+
+  return {
+    items,
+    totalCount,
+    totalAmount,
+    hasMore: offset + items.length < totalCount,
+  };
+}
+
+const SHORT_SPANISH_MONTHS = [
+  "Ene",
+  "Feb",
+  "Mar",
+  "Abr",
+  "May",
+  "Jun",
+  "Jul",
+  "Ago",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dic",
+];
+
+export interface MonthlyComparisonResult {
+  prevYear: number;
+  prevMonth: number;
+  prevMonthShortLabel: string;
+  prevTotalSpent: number;
+  prevByCategory: Record<string, number>;
+}
+
+export async function getMonthlyComparisonAction(params: {
+  scope: "hogar" | "personal";
+  year: number;
+  month: number;
+}): Promise<MonthlyComparisonResult> {
+  const prevMonth = params.month === 1 ? 12 : params.month - 1;
+  const prevYear = params.month === 1 ? params.year - 1 : params.year;
+  const prevMonthShortLabel = SHORT_SPANISH_MONTHS[prevMonth - 1] || `M${prevMonth}`;
+
+  const cookieStore = await cookies();
+  const loggedUserId = cookieStore.get("auth_user_id")?.value;
+  if (!loggedUserId) {
+    return {
+      prevYear,
+      prevMonth,
+      prevMonthShortLabel,
+      prevTotalSpent: 0,
+      prevByCategory: {},
+    };
+  }
+
+  const prevByCategory: Record<string, number> = {};
+  let prevTotalSpent = 0;
+
+  if (params.scope === "hogar") {
+    const household = await ensureDefaultHousehold();
+    const prevPeriod = await prisma.monthlyPeriod.findUnique({
+      where: {
+        householdId_year_month: {
+          householdId: household.id,
+          year: prevYear,
+          month: prevMonth,
+        },
+      },
+      include: {
+        expenses: {
+          select: {
+            amount: true,
+            category: { select: { name: true } },
+          },
+        },
+      },
+    });
+
+    for (const exp of prevPeriod?.expenses ?? []) {
+      const catName = exp.category?.name || "Varios";
+      prevTotalSpent += exp.amount;
+      prevByCategory[catName] = (prevByCategory[catName] ?? 0) + exp.amount;
+    }
+  } else {
+    const prevExpenses = await prisma.personalExpense.findMany({
+      where: {
+        userId: loggedUserId,
+        year: prevYear,
+        month: prevMonth,
+      },
+      select: {
+        amount: true,
+        category: { select: { name: true } },
+      },
+    });
+
+    for (const exp of prevExpenses) {
+      const catName = exp.category?.name || "Varios";
+      prevTotalSpent += exp.amount;
+      prevByCategory[catName] = (prevByCategory[catName] ?? 0) + exp.amount;
+    }
+  }
+
+  return {
+    prevYear,
+    prevMonth,
+    prevMonthShortLabel,
+    prevTotalSpent,
+    prevByCategory,
+  };
+}
+
+
 
 
 

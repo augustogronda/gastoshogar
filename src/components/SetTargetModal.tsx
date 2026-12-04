@@ -4,6 +4,8 @@ import React, { useState, useEffect } from "react";
 import { X, Target, Check, Trash2, Sparkles } from "lucide-react";
 import { InvestmentPocket, POCKET_COLOR_MAP } from "@/lib/investment-pockets";
 import { triggerHaptic } from "@/lib/haptics";
+import { FormattedNumberInput } from "./ui/FormattedNumberInput";
+import { formatNumberToAr, parseArNumber } from "@/lib/number-format";
 
 interface SetTargetModalProps {
   isOpen: boolean;
@@ -34,7 +36,9 @@ export function SetTargetModal({
   useEffect(() => {
     if (!isOpen || !pocket) return;
     setTargetStr(
-      pocket.targetAmountArs ? String(pocket.targetAmountArs) : ""
+      pocket.targetAmountArs
+        ? formatNumberToAr(pocket.targetAmountArs, { maxDecimals: 0 })
+        : ""
     );
     setErrorMsg(null);
   }, [isOpen, pocket]);
@@ -44,9 +48,7 @@ export function SetTargetModal({
   const colorStyle =
     POCKET_COLOR_MAP[pocket.color] || POCKET_COLOR_MAP.indigo;
 
-  const parsedTarget = parseFloat(
-    targetStr.replace(/\./g, "").replace(",", ".").trim()
-  );
+  const parsedTarget = parseArNumber(targetStr);
   const isValidTarget = !isNaN(parsedTarget) && parsedTarget > 0;
 
   const progressPct =
@@ -133,11 +135,10 @@ export function SetTargetModal({
               <span className="absolute left-3.5 top-2.5 text-zinc-400 font-extrabold text-base">
                 $
               </span>
-              <input
-                type="text"
-                inputMode="numeric"
+              <FormattedNumberInput
+                allowDecimals={false}
                 value={targetStr}
-                onChange={(e) => setTargetStr(e.target.value)}
+                onValueChange={setTargetStr}
                 placeholder="ej: 3.000.000"
                 className="w-full py-2.5 pl-8 pr-3 rounded-2xl bg-zinc-900/90 border border-white/[0.12] text-white font-mono text-base font-extrabold focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-zinc-600"
                 autoFocus
@@ -157,7 +158,7 @@ export function SetTargetModal({
                   type="button"
                   onClick={() => {
                     triggerHaptic(6);
-                    setTargetStr(String(s.value));
+                    setTargetStr(formatNumberToAr(s.value, { maxDecimals: 0 }));
                   }}
                   className="py-1 px-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-zinc-300 hover:text-white text-xs font-semibold border border-white/[0.06] active:scale-95 transition"
                 >
@@ -173,7 +174,12 @@ export function SetTargetModal({
               <div className="flex items-center justify-between text-xs">
                 <span className="text-zinc-400 font-medium">Avance proyectado:</span>
                 <span className="font-mono font-extrabold text-white">
-                  {progressPct?.toFixed(1)}%
+                  {progressPct !== null && progressPct !== undefined
+                    ? `${progressPct.toLocaleString("es-AR", {
+                        minimumFractionDigits: 1,
+                        maximumFractionDigits: 1,
+                      })}%`
+                    : "%"}
                 </span>
               </div>
               <div className="w-full h-2 rounded-full bg-zinc-800 overflow-hidden">

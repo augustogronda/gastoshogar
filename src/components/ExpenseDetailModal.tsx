@@ -17,6 +17,8 @@ import {
 } from "./ui/icons";
 import { CategoryManagerModal } from "./CategoryManagerModal";
 import { useToast, ToastBanner } from "./ui/ConfirmDialog";
+import { FormattedNumberInput } from "./ui/FormattedNumberInput";
+import { formatNumberToAr, parseArNumber } from "@/lib/number-format";
 import {
   updateExpenseAction,
   duplicateSharedToPersonalExpenseAction,
@@ -129,7 +131,9 @@ export function ExpenseDetailModal({
   useEffect(() => {
     if (expense && isOpen) {
       setTitle(expense.title || "");
-      setAmount(expense.amount ? expense.amount.toString() : "");
+      setAmount(
+        expense.amount ? formatNumberToAr(expense.amount, { maxDecimals: 2 }) : ""
+      );
       setCategoryId(expense.categoryId || expense.category?.id || categories[0]?.id || "");
       setPaidById(expense.paidById || expense.paidBy?.id || users[0]?.id || "");
 
@@ -157,7 +161,7 @@ export function ExpenseDetailModal({
     const initialPayerId = expense.paidById || expense.paidBy?.id || users[0]?.id || "";
     return (
       title.trim() !== (expense.title || "").trim() ||
-      Number(amount) !== Number(expense.amount) ||
+      parseArNumber(amount) !== Number(expense.amount) ||
       categoryId !== initialCatId ||
       (!isPersonal && paidById !== initialPayerId) ||
       date !== initialDateStr ||
@@ -186,7 +190,7 @@ export function ExpenseDetailModal({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsedAmount = parseFloat(amount);
+    const parsedAmount = parseArNumber(amount);
     if (!title || !parsedAmount || parsedAmount <= 0) {
       showToast("Completá el título y un monto válido.", "error");
       return;
@@ -634,13 +638,12 @@ export function ExpenseDetailModal({
           <div className="pt-2 pb-1 text-center flex flex-col items-center">
             <div className="inline-flex items-baseline justify-center gap-1 px-3 py-1 rounded-2xl hover:bg-white/[0.03] focus-within:bg-white/[0.05] focus-within:ring-1 focus-within:ring-white/15 transition">
               <span className="text-2xl font-bold font-mono text-zinc-400 select-none">$</span>
-              <input
-                type="number"
-                step="any"
+              <FormattedNumberInput
+                maxDecimals={2}
                 required
                 aria-label="Monto del gasto"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onValueChange={setAmount}
                 style={{ width: `${Math.max(3, (amount || "0").length + 1)}ch` }}
                 className="bg-transparent text-4xl font-extrabold text-white font-mono tabular-nums text-center focus:outline-none max-w-[240px]"
               />

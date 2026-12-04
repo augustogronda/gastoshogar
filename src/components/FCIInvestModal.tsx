@@ -29,6 +29,8 @@ import {
   POPULAR_ARGENTINA_FCIS,
   CafciFundQuote,
 } from "@/lib/investments-service";
+import { FormattedNumberInput } from "./ui/FormattedNumberInput";
+import { formatNumberToAr, parseArNumber } from "@/lib/number-format";
 import { triggerHaptic } from "@/lib/haptics";
 
 export interface FCIWithdrawalItem {
@@ -97,7 +99,9 @@ export function FCIInvestModal({
 
   useEffect(() => {
     if (isOpen) {
-      setNewValueInput(currentFundValue ? currentFundValue.toString() : "0");
+      setNewValueInput(
+        currentFundValue ? formatNumberToAr(currentFundValue, { maxDecimals: 2 }) : "0"
+      );
       setFundNameInput(fundName || "FCI Ahorro Pareja");
       setFciSearchQuery("");
       setFciSearchResults([]);
@@ -143,7 +147,7 @@ export function FCIInvestModal({
   };
 
   const handleSaveValue = async () => {
-    const val = parseFloat(newValueInput.replace(",", ".")) || 0;
+    const val = parseArNumber(newValueInput) || 0;
     const cleanName = fundNameInput.trim() || "FCI Ahorro Pareja";
     
     // Impacto visual optimista inmediato (0ms de latencia)
@@ -166,7 +170,7 @@ export function FCIInvestModal({
     e.preventDefault();
     if (!fundId) return;
 
-    const amountNum = parseFloat(withdrawAmount);
+    const amountNum = parseArNumber(withdrawAmount);
     if (isNaN(amountNum) || amountNum <= 0) {
       setErrorMsg("Ingresá un monto válido mayor a 0.");
       return;
@@ -377,7 +381,7 @@ export function FCIInvestModal({
                             setFundNameInput(label);
                             const q = await fetchFciQuoteAction(fci.name);
                             if (q && q.vcpUnit > 0) {
-                              setVcpInput(String(q.vcpUnit));
+                              setVcpInput(formatNumberToAr(q.vcpUnit, { maxDecimals: 6 }));
                             }
                           }}
                           className={`text-[11px] px-2.5 py-1 rounded-lg border shrink-0 transition active:scale-95 ${
@@ -407,10 +411,14 @@ export function FCIInvestModal({
                         try {
                           const q = await fetchFciQuoteAction(fundNameInput);
                           if (q && q.vcpUnit > 0) {
-                            setVcpInput(String(q.vcpUnit));
-                            const qty = parseFloat(cuotapartesInput.replace(",", "."));
+                            setVcpInput(formatNumberToAr(q.vcpUnit, { maxDecimals: 6 }));
+                            const qty = parseArNumber(cuotapartesInput);
                             if (qty > 0) {
-                              setNewValueInput(String(Math.round(qty * q.vcpUnit)));
+                              setNewValueInput(
+                                formatNumberToAr(Math.round(qty * q.vcpUnit), {
+                                  maxDecimals: 2,
+                                })
+                              );
                             }
                           }
                         } finally {
@@ -431,17 +439,20 @@ export function FCIInvestModal({
                       <label className="text-[10px] text-zinc-400 block mb-0.5">
                         Cant. Cuotapartes
                       </label>
-                      <input
-                        type="number"
-                        step="any"
-                        placeholder="Ej: 15420"
+                      <FormattedNumberInput
+                        maxDecimals={6}
+                        placeholder="Ej: 15.420"
                         value={cuotapartesInput}
-                        onChange={(e) => {
-                          setCuotapartesInput(e.target.value);
-                          const qty = parseFloat(e.target.value.replace(",", "."));
-                          const vcp = parseFloat(vcpInput.replace(",", "."));
+                        onValueChange={(val) => {
+                          setCuotapartesInput(val);
+                          const qty = parseArNumber(val);
+                          const vcp = parseArNumber(vcpInput);
                           if (qty > 0 && vcp > 0) {
-                            setNewValueInput(String(Math.round(qty * vcp)));
+                            setNewValueInput(
+                              formatNumberToAr(Math.round(qty * vcp), {
+                                maxDecimals: 2,
+                              })
+                            );
                           }
                         }}
                         className="w-full bg-black/50 border border-white/[0.12] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
@@ -451,17 +462,20 @@ export function FCIInvestModal({
                       <label className="text-[10px] text-zinc-400 block mb-0.5">
                         Valor Cuotaparte ($)
                       </label>
-                      <input
-                        type="number"
-                        step="any"
+                      <FormattedNumberInput
+                        maxDecimals={6}
                         placeholder="VCP ($)"
                         value={vcpInput}
-                        onChange={(e) => {
-                          setVcpInput(e.target.value);
-                          const qty = parseFloat(cuotapartesInput.replace(",", "."));
-                          const vcp = parseFloat(e.target.value.replace(",", "."));
+                        onValueChange={(val) => {
+                          setVcpInput(val);
+                          const qty = parseArNumber(cuotapartesInput);
+                          const vcp = parseArNumber(val);
                           if (qty > 0 && vcp > 0) {
-                            setNewValueInput(String(Math.round(qty * vcp)));
+                            setNewValueInput(
+                              formatNumberToAr(Math.round(qty * vcp), {
+                                maxDecimals: 2,
+                              })
+                            );
                           }
                         }}
                         className="w-full bg-black/50 border border-emerald-500/30 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-emerald-300"
@@ -475,12 +489,11 @@ export function FCIInvestModal({
                     Saldo Total Actualizado ($)
                   </label>
                   <div className="flex gap-2">
-                    <input
-                      type="number"
-                      step="any"
+                    <FormattedNumberInput
+                      maxDecimals={2}
                       placeholder="Nuevo valor actual ($)"
                       value={newValueInput}
-                      onChange={(e) => setNewValueInput(e.target.value)}
+                      onValueChange={setNewValueInput}
                       className="w-full bg-black/50 border border-white/[0.14] rounded-xl px-3 py-2 text-white text-sm font-mono tabular-nums focus:outline-none focus:ring-1 focus:ring-emerald-500"
                     />
                     <button
@@ -589,13 +602,12 @@ export function FCIInvestModal({
                   <label className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider block mb-1 px-1">
                     Monto a Retirar ($)
                   </label>
-                  <input
-                    type="number"
-                    step="any"
+                  <FormattedNumberInput
+                    maxDecimals={2}
                     required
-                    placeholder="ej. 50000"
+                    placeholder="ej. 50.000"
                     value={withdrawAmount}
-                    onChange={(e) => setWithdrawAmount(e.target.value)}
+                    onValueChange={setWithdrawAmount}
                     className="w-full bg-white/[0.05] border border-white/[0.12] rounded-2xl px-3.5 py-2.5 text-white text-base font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-500/60"
                   />
 
@@ -609,7 +621,11 @@ export function FCIInvestModal({
                         <button
                           key={item.label}
                           type="button"
-                          onClick={() => setWithdrawAmount(item.val.toString())}
+                          onClick={() =>
+                            setWithdrawAmount(
+                              formatNumberToAr(item.val, { maxDecimals: 2 })
+                            )
+                          }
                           className="flex-1 py-1.5 px-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-[11px] font-mono text-zinc-300 border border-white/[0.06] active:scale-95"
                         >
                           {item.label}

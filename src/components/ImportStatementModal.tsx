@@ -493,7 +493,7 @@ export function ImportStatementModal({
                         </span>
                       )}
                       {parsedData.statementAmountUsd > 0 && (
-                        <span className="text-emerald-400 font-bold">U$S {parsedData.statementAmountUsd.toFixed(2)}</span>
+                        <span className="text-emerald-400 font-bold">U$S {parsedData.statementAmountUsd.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                       )}
                       {parsedData.dueDate && <span>• Vence: {parsedData.dueDate}</span>}
                       {parsedData.closingDate && <span>• Cierre: {parsedData.closingDate}</span>}
@@ -633,8 +633,8 @@ export function ImportStatementModal({
                           {item.amountUsd && item.amountUsd !== 0 && (
                             <div className={`text-[11px] ${item.amountUsd < 0 ? "text-rose-400" : "text-emerald-400"}`}>
                               {item.amountUsd < 0
-                                ? `-U$S ${Math.abs(item.amountUsd).toFixed(2)}`
-                                : `U$S ${item.amountUsd.toFixed(2)}`}
+                                ? `-U$S ${Math.abs(item.amountUsd).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                : `U$S ${item.amountUsd.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                             </div>
                           )}
                         </div>
@@ -658,7 +658,7 @@ export function ImportStatementModal({
                 ${Math.round(selectedTotalPesos).toLocaleString("es-AR")}
                 {selectedTotalUsd > 0 && (
                   <span className="text-emerald-400 font-normal text-xs sm:text-sm ml-2">
-                    (+ U$S {selectedTotalUsd.toFixed(2)})
+                    (+ U$S {selectedTotalUsd.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
                   </span>
                 )}
               </div>

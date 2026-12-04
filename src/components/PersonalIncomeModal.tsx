@@ -4,6 +4,8 @@ import React, { useState } from "react";
 import { X, Sparkles, Wallet, Check } from "./ui/icons";
 import { updatePersonalExtraIncomeAction } from "@/app/actions";
 import { triggerHaptic } from "@/lib/haptics";
+import { FormattedNumberInput } from "./ui/FormattedNumberInput";
+import { formatNumberToAr, parseArNumber } from "@/lib/number-format";
 
 interface PersonalIncomeModalProps {
   isOpen: boolean;
@@ -37,14 +39,14 @@ export function PersonalIncomeModal({
   currentNotes,
 }: PersonalIncomeModalProps) {
   const [extraAmountInput, setExtraAmountInput] = useState<string>(
-    currentExtraAmount ? currentExtraAmount.toString() : ""
+    currentExtraAmount ? formatNumberToAr(currentExtraAmount, { maxDecimals: 2 }) : ""
   );
   const [notesInput, setNotesInput] = useState<string>(currentNotes || "");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   if (!isOpen) return null;
 
-  const extraVal = parseFloat(extraAmountInput) || 0;
+  const extraVal = parseArNumber(extraAmountInput) || 0;
   const totalProjected = basePersonalSalary + extraVal + carriedOverPersonal;
 
   const handleSave = async (e: React.FormEvent) => {
@@ -150,11 +152,11 @@ export function PersonalIncomeModal({
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-400 font-mono text-base font-bold">
                 $
               </span>
-              <input
-                type="number"
+              <FormattedNumberInput
+                maxDecimals={2}
                 placeholder="0"
                 value={extraAmountInput}
-                onChange={(e) => setExtraAmountInput(e.target.value)}
+                onValueChange={setExtraAmountInput}
                 className="w-full bg-white/[0.04] border border-white/[0.12] rounded-2xl py-3 pl-8 pr-4 text-white text-lg font-bold font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500 transition shadow-inner"
               />
             </div>

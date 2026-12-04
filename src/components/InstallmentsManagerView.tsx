@@ -22,6 +22,8 @@ import {
   ChevronDown,
   ChevronUp,
 } from "./ui/icons";
+import { FormattedNumberInput } from "./ui/FormattedNumberInput";
+import { formatNumberToAr, parseArNumber } from "@/lib/number-format";
 import {
   createRecurringExpenseAction,
   updateRecurringExpenseAction,
@@ -159,7 +161,11 @@ export function InstallmentsManagerView({
     const hasCuotas = Boolean(item.totalInstallments && item.totalInstallments > 0);
     setIsInstallmentPlan(hasCuotas);
     setCalculationMode("per_installment");
-    setRawAmountInput(String(Math.round(item.installmentAmount * 100) / 100));
+    setRawAmountInput(
+      formatNumberToAr(Math.round(item.installmentAmount * 100) / 100, {
+        maxDecimals: 2,
+      })
+    );
     if (hasCuotas) {
       const totalStr = String(item.totalInstallments);
       if (["3", "6", "9", "12", "18"].includes(totalStr)) {
@@ -188,7 +194,7 @@ export function InstallmentsManagerView({
 
   // Calculamos la cuota mensual según el modo de cálculo
   const calculatedInstallmentAmount = React.useMemo(() => {
-    const val = parseFloat(rawAmountInput) || 0;
+    const val = parseArNumber(rawAmountInput) || 0;
     if (val <= 0) return 0;
     if (!isInstallmentPlan || calculationMode === "per_installment") {
       return val;
@@ -696,11 +702,11 @@ export function InstallmentsManagerView({
                 )}
               </div>
               <div className="relative">
-                <input
-                  type="number"
+                <FormattedNumberInput
+                  maxDecimals={2}
                   placeholder="Monto en pesos ($)"
                   value={rawAmountInput}
-                  onChange={(e) => setRawAmountInput(e.target.value)}
+                  onValueChange={setRawAmountInput}
                   className="w-full bg-black/50 border border-white/[0.14] rounded-2xl px-4 py-3 text-white text-lg font-mono tabular-nums text-center placeholder:text-center placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-400 shadow-inner font-bold"
                   required
                 />

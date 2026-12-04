@@ -4,6 +4,8 @@ import React, { useState, useEffect } from "react";
 import { X, Check, Percent, Users, Calendar } from "./ui/icons";
 import { updateSalariesAction, updateMemberNamesAction } from "@/app/actions";
 import { triggerHaptic } from "@/lib/haptics";
+import { FormattedNumberInput } from "./ui/FormattedNumberInput";
+import { formatNumberToAr, parseArNumber } from "@/lib/number-format";
 
 interface HouseholdUser {
   id: string;
@@ -50,8 +52,12 @@ export function SalaryConfigModal({
   const [nameA, setNameA] = useState<string>(userAugusto?.name || "Augusto");
   const [nameB, setNameB] = useState<string>(userAgus?.name || "Agus");
 
-  const [salaryA, setSalaryA] = useState<string>(incA ? incA.toString() : "");
-  const [salaryB, setSalaryB] = useState<string>(incB ? incB.toString() : "");
+  const [salaryA, setSalaryA] = useState<string>(
+    incA ? formatNumberToAr(incA, { maxDecimals: 2 }) : ""
+  );
+  const [salaryB, setSalaryB] = useState<string>(
+    incB ? formatNumberToAr(incB, { maxDecimals: 2 }) : ""
+  );
   const [pct, setPct] = useState<number>(initialPct);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
@@ -59,8 +65,8 @@ export function SalaryConfigModal({
     if (isOpen) {
       setNameA(userAugusto?.name || "Augusto");
       setNameB(userAgus?.name || "Agus");
-      setSalaryA(incA ? incA.toString() : "");
-      setSalaryB(incB ? incB.toString() : "");
+      setSalaryA(incA ? formatNumberToAr(incA, { maxDecimals: 2 }) : "");
+      setSalaryB(incB ? formatNumberToAr(incB, { maxDecimals: 2 }) : "");
       setPct(Math.round((recA?.contributionPct ?? recB?.contributionPct ?? defaultRate ?? 0.60) * 100));
     }
   }, [isOpen, periodId, incA, incB, recA?.contributionPct, recB?.contributionPct, defaultRate, userAugusto?.name, userAgus?.name]);
@@ -69,8 +75,8 @@ export function SalaryConfigModal({
 
   const clampedPct = Math.min(100, Math.max(5, Math.round(pct || 60)));
   const personalPct = Math.max(0, 100 - clampedPct);
-  const numA = parseFloat(salaryA) || 0;
-  const numB = parseFloat(salaryB) || 0;
+  const numA = parseArNumber(salaryA) || 0;
+  const numB = parseArNumber(salaryB) || 0;
   const quotaA = Math.round(numA * (clampedPct / 100));
   const quotaB = Math.round(numB * (clampedPct / 100));
   const totalPool = quotaA + quotaB;
@@ -190,11 +196,11 @@ export function SalaryConfigModal({
               </span>
             </div>
             <div>
-              <input
-                type="number"
+              <FormattedNumberInput
+                maxDecimals={2}
                 placeholder="Sueldo neto mensual ($)"
                 value={salaryA}
-                onChange={(e) => setSalaryA(e.target.value)}
+                onValueChange={setSalaryA}
                 className="w-full bg-black/50 border border-white/[0.14] rounded-xl px-4 py-2.5 text-white text-base text-center placeholder:text-center placeholder:text-zinc-400 focus:ring-2 focus:ring-blue-500/60 focus:border-blue-400 focus:outline-none font-mono tabular-nums shadow-inner"
               />
             </div>
@@ -215,11 +221,11 @@ export function SalaryConfigModal({
               </span>
             </div>
             <div>
-              <input
-                type="number"
+              <FormattedNumberInput
+                maxDecimals={2}
                 placeholder="Sueldo neto mensual ($)"
                 value={salaryB}
-                onChange={(e) => setSalaryB(e.target.value)}
+                onValueChange={setSalaryB}
                 className="w-full bg-black/50 border border-white/[0.14] rounded-xl px-4 py-2.5 text-white text-base text-center placeholder:text-center placeholder:text-zinc-400 focus:ring-2 focus:ring-rose-500/60 focus:border-rose-400 focus:outline-none font-mono tabular-nums shadow-inner"
               />
             </div>

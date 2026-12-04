@@ -55,7 +55,25 @@ import {
   batchDeleteExpensesAction,
   batchCopyExpensesAction,
   batchMoveExpensesAction,
+  searchAllPersonalExpensesAction,
+  PersonalSearchExpenseResult,
+  getMonthlyComparisonAction,
+  MonthlyComparisonResult,
 } from "@/app/actions";
+import {
+  computeBudgetPaceMetric,
+  computeDeltaPct,
+  splitCommittedVsVariable,
+} from "@/lib/analytics-helpers";
+import {
+  ExpenseSearchScope,
+  SearchScopeToggle,
+  AllMonthsSummaryBar,
+  MonthGroupHeader,
+  ExpandToAllMonthsFooter,
+  LoadMoreAllMonthsButton,
+  groupExpensesByMonth,
+} from "./ExpenseSearchScope";
 import {
   hasReviewFlag,
   getCleanNotes,
@@ -135,6 +153,7 @@ interface PersonalDashboardViewProps {
   onResetExternalMenuAction?: () => void;
   onSyncPersonalExpenses?: (expenses: PersonalExpenseItem[]) => void;
   onRefresh?: () => Promise<void> | void;
+  onSelectMonth?: (year: number, month: number) => void;
 }
 
 const SHORT_MONTHS = [
@@ -406,12 +425,22 @@ export function PersonalDashboardView({
   onResetExternalMenuAction,
   onSyncPersonalExpenses,
   onRefresh,
+  onSelectMonth,
 }: PersonalDashboardViewProps) {
   const personalTab = activeTab;
   const router = useRouter();
   const { toast, showToast } = useToast();
   const [personalCategoryFilter, setPersonalCategoryFilter] = useState<string>("ALL");
   const [personalSearchQuery, setPersonalSearchQuery] = useState<string>("");
+  const [personalSearchScope, setPersonalSearchScope] = useState<ExpenseSearchScope>("month");
+  const [personalAllMonthsResults, setPersonalAllMonthsResults] = useState<PersonalSearchExpenseResult[]>([]);
+  const [personalAllMonthsTotalCount, setPersonalAllMonthsTotalCount] = useState(0);
+  const [personalAllMonthsTotalAmount, setPersonalAllMonthsTotalAmount] = useState(0);
+  const [personalAllMonthsHasMore, setPersonalAllMonthsHasMore] = useState(false);
+  const [isSearchingPersonalAllMonths, setIsSearchingPersonalAllMonths] = useState(false);
+  const [isLoadingMorePersonalAllMonths, setIsLoadingMorePersonalAllMonths] = useState(false);
+  const personalSearchRequestIdRef = React.useRef(0);
+  const [personalComparison, setPersonalComparison] = useState<MonthlyComparisonResult | null>(null);
   const [onlyPendingReview, setOnlyPendingReview] = useState(false);
   const [isBatchConfirming, setIsBatchConfirming] = useState(false);
   const [isIncomeModalOpen, setIsIncomeModalOpen] = useState(false);
@@ -822,7 +851,51 @@ export function PersonalDashboardView({
     return Object.values(categoryTotals).sort((a, b) => b.amount - a.amount);
   }, [localExpenses]);
 
-  const averagePersonalExpense = localExpenses.length > 0 ? Math.round(totalPersonalExpenses / localExpenses.length) : 0;
+  // Cargar comparativa del mes anterior cuando se abre Análisis Personal
+  useEffect(() => {
+    if (personalTab !== "analisis") return;
+    let active = true;
+    getMonthlyComparisonAction({
+      scope: "personal",
+      year: currentYear,
+      month: currentMonth,
+    })
+      .then((res) => {
+        if (active) setPersonalComparison(res);
+      })
+      .catch((err) => {
+        console.warn("Error cargando comparativa mensual personal:", err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [personalTab, currentYear, currentMonth]);
+
+  const personalStructureSplit = useMemo(
+    () => splitCommittedVsVariable(localExpenses),
+    [localExpenses]
+  );
+
+  const personalTopExpenses = useMemo(
+    () => [...localExpenses].sort((a, b) => b.amount - a.amount).slice(0, 3),
+    [localExpenses]
+  );
+
+  const personalPaceMetric = useMemo(
+    () =>
+      computeBudgetPaceMetric({
+        year: currentYear,
+        month: currentMonth,
+        remainingPool: remainingPersonalPool,
+        totalAvailablePool: totalPersonalAvailable,
+        isClosed,
+      }),
+    [currentYear, currentMonth, remainingPersonalPool, totalPersonalAvailable, isClosed]
+  );
+
+  const personalTotalDeltaPct = personalComparison
+    ? computeDeltaPct(totalPersonalExpenses, personalComparison.prevTotalSpent)
+    : null;
 
   const normalizedQuery = personalSearchQuery.trim().toLowerCase();
   const filteredPersonalExpenses = useMemo(() => {
@@ -847,6 +920,112 @@ export function PersonalDashboardView({
     () => filteredPersonalExpenses.reduce((acc, e) => acc + e.amount, 0),
     [filteredPersonalExpenses]
   );
+
+  // Resolver categoryId para búsqueda histórica personal
+  const resolvedPersonalCategoryId = useMemo(() => {
+    if (personalCategoryFilter === "ALL") return undefined;
+    const found = categories.find((c) => c.name === personalCategoryFilter);
+    if (found) return found.id;
+    if (personalCategoryFilter === "Varios") return "SIN_CAT";
+    return undefined;
+  }, [personalCategoryFilter, categories]);
+
+  // Búsqueda histórica de gastos personales en todos los meses (con debounce)
+  useEffect(() => {
+    const trimmed = personalSearchQuery.trim();
+    if (!trimmed && !resolvedPersonalCategoryId && !onlyPendingReview) {
+      if (personalSearchScope === "all") {
+        setPersonalSearchScope("month");
+      }
+      setPersonalAllMonthsResults([]);
+      setPersonalAllMonthsTotalCount(0);
+      setPersonalAllMonthsTotalAmount(0);
+      setPersonalAllMonthsHasMore(false);
+      setIsSearchingPersonalAllMonths(false);
+      return;
+    }
+
+    if (personalSearchScope !== "all") return;
+
+    const reqId = ++personalSearchRequestIdRef.current;
+    setIsSearchingPersonalAllMonths(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await searchAllPersonalExpensesAction({
+          query: trimmed,
+          categoryId: resolvedPersonalCategoryId,
+          onlyPendingReview,
+          limit: 50,
+          offset: 0,
+        });
+        if (personalSearchRequestIdRef.current !== reqId) return;
+        setPersonalAllMonthsResults(res.items);
+        setPersonalAllMonthsTotalCount(res.totalCount);
+        setPersonalAllMonthsTotalAmount(res.totalAmount);
+        setPersonalAllMonthsHasMore(res.hasMore);
+      } catch (err) {
+        console.error("Error buscando gastos personales en todos los meses:", err);
+      } finally {
+        if (personalSearchRequestIdRef.current === reqId) {
+          setIsSearchingPersonalAllMonths(false);
+        }
+      }
+    }, 260);
+
+    return () => clearTimeout(timer);
+  }, [
+    personalSearchQuery,
+    resolvedPersonalCategoryId,
+    onlyPendingReview,
+    personalSearchScope,
+    localExpenses,
+  ]);
+
+  const handleLoadMorePersonalAllMonths = async () => {
+    if (isLoadingMorePersonalAllMonths || !personalAllMonthsHasMore) return;
+    setIsLoadingMorePersonalAllMonths(true);
+    try {
+      const res = await searchAllPersonalExpensesAction({
+        query: personalSearchQuery.trim(),
+        categoryId: resolvedPersonalCategoryId,
+        onlyPendingReview,
+        limit: 50,
+        offset: personalAllMonthsResults.length,
+      });
+      setPersonalAllMonthsResults((prev) => {
+        const existing = new Set(prev.map((i) => i.id));
+        const next = res.items.filter((i) => !existing.has(i.id));
+        return [...prev, ...next];
+      });
+      setPersonalAllMonthsTotalCount(res.totalCount);
+      setPersonalAllMonthsTotalAmount(res.totalAmount);
+      setPersonalAllMonthsHasMore(res.hasMore);
+    } catch (err) {
+      console.error("Error cargando más resultados personales:", err);
+    } finally {
+      setIsLoadingMorePersonalAllMonths(false);
+    }
+  };
+
+  const groupedPersonalAllMonths = useMemo(() => {
+    return groupExpensesByMonth(personalAllMonthsResults, (item) => ({
+      year: item.year,
+      month: item.month,
+    }));
+  }, [personalAllMonthsResults]);
+
+  const handleClearPersonalSearch = () => {
+    setPersonalCategoryFilter("ALL");
+    setPersonalSearchQuery("");
+    setOnlyPendingReview(false);
+    setPersonalSearchScope("month");
+  };
+
+  const handleSelectPersonalMonth = (targetYear: number, targetMonth: number) => {
+    setPersonalSearchScope("month");
+    onSelectMonth?.(targetYear, targetMonth);
+  };
 
   const selectedPersonalSubtotal = useMemo(() => {
     return localExpenses
@@ -1118,30 +1297,43 @@ export function PersonalDashboardView({
               </div>
             )}
 
-            {/* Buscador instantáneo UISearchTextField + Chips de Categoría */}
-            {localExpenses.length > 0 && (
-              <div className="space-y-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={personalSearchQuery}
-                    onChange={(e) => setPersonalSearchQuery(e.target.value)}
-                    placeholder="Buscar por comercio, categoría o nota..."
-                    className="w-full bg-[rgba(118,118,128,0.24)] border border-white/[0.07] rounded-xl py-2 pl-9 pr-8 text-[13px] text-white placeholder:text-zinc-400 focus:outline-none focus:bg-[rgba(118,118,128,0.32)] focus:border-indigo-400/50 transition"
-                  />
-                  {personalSearchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setPersonalSearchQuery("")}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-300 hover:text-white bg-white/[0.12]"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
+            {/* Buscador instantáneo UISearchTextField + Selector de Alcance + Chips de Categoría */}
+            <div className="space-y-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={personalSearchQuery}
+                  onChange={(e) => setPersonalSearchQuery(e.target.value)}
+                  placeholder={
+                    personalSearchScope === "all"
+                      ? "Buscar en todos los meses..."
+                      : "Buscar por comercio, categoría o nota..."
+                  }
+                  className="w-full bg-[rgba(118,118,128,0.24)] border border-white/[0.07] rounded-xl py-2 pl-9 pr-8 text-[13px] text-white placeholder:text-zinc-400 focus:outline-none focus:bg-[rgba(118,118,128,0.32)] focus:border-indigo-400/50 transition"
+                />
+                {personalSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setPersonalSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-300 hover:text-white bg-white/[0.12]"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
 
-                {(sortedCategories.length > 1 || pendingReviewCount > 0) && (
+              {(isFilteringPersonal || personalSearchScope === "all") && (
+                <SearchScopeToggle
+                  scope={personalSearchScope}
+                  onChange={setPersonalSearchScope}
+                  monthLabel={monthName}
+                  accent="indigo"
+                  isLoading={isSearchingPersonalAllMonths}
+                />
+              )}
+
+              {localExpenses.length > 0 && (sortedCategories.length > 1 || pendingReviewCount > 0) && (
                   <div
                     className="flex items-center gap-1.5 overflow-x-auto touch-pan-x overscroll-x-contain no-scrollbar py-1 -mx-1 px-1 scroll-smooth"
                     style={{ WebkitOverflowScrolling: "touch" }}
@@ -1207,7 +1399,7 @@ export function PersonalDashboardView({
                 )}
 
                 {/* Barra de Subtotal cuando hay búsqueda o filtro activo */}
-                {isFilteringPersonal && (
+                {isFilteringPersonal && personalSearchScope === "month" && (
                   <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-indigo-500/10 border border-indigo-500/25 text-[11px] animate-fade-in">
                     <span className="text-indigo-200 font-medium">
                       Mostrando <strong>{filteredPersonalExpenses.length}</strong> gasto(s) • Subtotal:{" "}
@@ -1217,11 +1409,7 @@ export function PersonalDashboardView({
                     </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        setPersonalCategoryFilter("ALL");
-                        setPersonalSearchQuery("");
-                        setOnlyPendingReview(false);
-                      }}
+                      onClick={handleClearPersonalSearch}
                       className="text-indigo-300 hover:text-white font-bold underline ml-2 transition-colors"
                     >
                       Limpiar
@@ -1230,7 +1418,7 @@ export function PersonalDashboardView({
                 )}
 
                 {/* Banner de aviso cuando hay gastos de tarjeta pendientes de revisar */}
-                {pendingReviewCount > 0 && (
+                {localExpenses.length > 0 && pendingReviewCount > 0 && (
                   <div className="card-review-pending rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs animate-fade-in">
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center shrink-0 shadow-inner">
@@ -1271,35 +1459,135 @@ export function PersonalDashboardView({
                   </div>
                 )}
               </div>
-            )}
 
-            {filteredPersonalExpenses.length === 0 ? (
+            {personalSearchScope === "all" ? (
+              <div className="space-y-2.5">
+                {!isSearchingPersonalAllMonths && personalAllMonthsTotalCount > 0 && (
+                  <AllMonthsSummaryBar
+                    shownCount={personalAllMonthsResults.length}
+                    totalCount={personalAllMonthsTotalCount}
+                    monthCount={groupedPersonalAllMonths.length}
+                    totalAmount={personalAllMonthsTotalAmount}
+                    onClear={handleClearPersonalSearch}
+                    accent="indigo"
+                  />
+                )}
+
+                {isSearchingPersonalAllMonths && personalAllMonthsResults.length === 0 ? (
+                  <div className="super-card rounded-2xl p-8 text-center">
+                    <span className="inline-block w-5 h-5 rounded-full border-2 border-indigo-400/30 border-t-indigo-400 animate-spin mb-2" />
+                    <p className="text-xs text-zinc-400">Buscando en todos los meses...</p>
+                  </div>
+                ) : groupedPersonalAllMonths.length === 0 ? (
+                  <div className="super-card rounded-2xl p-8 text-center space-y-2 animate-fade-in">
+                    <Wallet className="w-8 h-8 text-zinc-600 mx-auto mb-1 opacity-60" />
+                    <p className="text-sm font-medium text-zinc-300">
+                      No se encontraron gastos en tu historial
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleClearPersonalSearch}
+                      className="text-xs text-indigo-400 hover:text-indigo-300 font-semibold underline cursor-pointer"
+                    >
+                      Limpiar búsqueda
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {groupedPersonalAllMonths.map((group) => (
+                      <div key={group.key} className="space-y-2">
+                        <MonthGroupHeader
+                          label={group.label}
+                          count={group.items.length}
+                          subtotal={group.subtotal}
+                          year={group.year}
+                          month={group.month}
+                          isCurrentMonth={group.year === currentYear && group.month === currentMonth}
+                          onSelectMonth={onSelectMonth ? handleSelectPersonalMonth : undefined}
+                          accent="indigo"
+                        />
+                        {group.items.map((exp) => (
+                          <PersonalExpenseRow
+                            key={exp.id}
+                            exp={exp}
+                            deletingId={deletingId}
+                            actioningId={actioningId}
+                            isSelectionMode={false}
+                            isSelected={false}
+                            onOpenDetail={(targetExp) => {
+                              setSelectedPersonalExpense({
+                                id: targetExp.id,
+                                title: targetExp.title,
+                                amount: targetExp.amount,
+                                date: targetExp.date,
+                                categoryId: targetExp.categoryId || targetExp.category?.id,
+                                category: targetExp.category,
+                                notes: targetExp.notes,
+                                installmentNumber: targetExp.installmentNumber,
+                                totalInstallments: targetExp.totalInstallments,
+                                isPersonal: true,
+                              });
+                              setIsDetailModalOpen(true);
+                            }}
+                            onLongPress={(targetExp) => {
+                              setContextMenuExpense({
+                                id: targetExp.id,
+                                title: targetExp.title,
+                                amount: targetExp.amount,
+                                date: targetExp.date,
+                                category: targetExp.category,
+                                notes: targetExp.notes,
+                                installmentNumber: targetExp.installmentNumber,
+                                totalInstallments: targetExp.totalInstallments,
+                                isPersonal: true,
+                              });
+                              setIsContextMenuOpen(true);
+                            }}
+                            showToast={showToast}
+                            handleQuickDuplicateToShared={handleQuickDuplicateToShared}
+                            handleQuickMarkReviewed={handleQuickMarkReviewed}
+                          />
+                        ))}
+                      </div>
+                    ))}
+                    {personalAllMonthsHasMore && (
+                      <LoadMoreAllMonthsButton
+                        onLoadMore={handleLoadMorePersonalAllMonths}
+                        isLoading={isLoadingMorePersonalAllMonths}
+                        remainingCount={personalAllMonthsTotalCount - personalAllMonthsResults.length}
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+            ) : filteredPersonalExpenses.length === 0 ? (
               <div className="super-card rounded-2xl p-8 text-center animate-fade-in">
                 <Wallet className="w-8 h-8 text-zinc-600 mx-auto mb-2 opacity-60" />
                 <p className="text-sm font-medium text-zinc-300">
                   {isFilteringPersonal
-                    ? "No se encontraron gastos con ese filtro"
+                    ? `No se encontraron gastos en ${monthName}`
                     : "Sin gastos personales registrados"}
                 </p>
-                <p className="text-xs text-zinc-500 mt-1">
-                  {isFilteringPersonal ? (
+                {isFilteringPersonal ? (
+                  <div className="mt-3 space-y-2.5 max-w-sm mx-auto">
+                    <ExpandToAllMonthsFooter
+                      onExpand={() => setPersonalSearchScope("all")}
+                      query={personalSearchQuery.trim()}
+                      accent="indigo"
+                    />
                     <button
                       type="button"
-                      onClick={() => {
-                        setPersonalCategoryFilter("ALL");
-                        setPersonalSearchQuery("");
-                        setOnlyPendingReview(false);
-                      }}
-                      className="text-indigo-400 font-semibold underline"
+                      onClick={handleClearPersonalSearch}
+                      className="text-xs text-indigo-400 font-semibold underline cursor-pointer"
                     >
                       Ver todos los gastos del mes
                     </button>
-                  ) : (
-                    <>
-                      Tocá el botón <span className="text-indigo-400 font-semibold">+ Gasto</span> para anotar compras propias.
-                    </>
-                  )}
-                </p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-zinc-500 mt-1">
+                    Tocá el botón <span className="text-indigo-400 font-semibold">+ Gasto</span> para anotar compras propias.
+                  </p>
+                )}
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -1346,6 +1634,13 @@ export function PersonalDashboardView({
                     handleQuickMarkReviewed={handleQuickMarkReviewed}
                   />
                 ))}
+                {isFilteringPersonal && (
+                  <ExpandToAllMonthsFooter
+                    onExpand={() => setPersonalSearchScope("all")}
+                    query={personalSearchQuery.trim()}
+                    accent="indigo"
+                  />
+                )}
               </div>
             )}
           </section>
@@ -1368,7 +1663,27 @@ export function PersonalDashboardView({
 
             <div className="grid grid-cols-2 gap-3 mb-4">
               <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-3.5 shadow-sm">
-                <span className="text-[11px] font-medium text-zinc-300 block">Total Gastado</span>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-medium text-zinc-300 block">Total Gastado</span>
+                  {totalPersonalExpenses > 0 &&
+                    personalComparison &&
+                    personalComparison.prevTotalSpent > 0 &&
+                    personalTotalDeltaPct !== null && (
+                      <span
+                        className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                          personalTotalDeltaPct === 0
+                            ? "bg-white/[0.06] text-zinc-400"
+                            : personalTotalDeltaPct > 0
+                            ? "bg-rose-500/15 text-rose-300 border border-rose-500/25"
+                            : "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
+                        }`}
+                      >
+                        {personalTotalDeltaPct === 0
+                          ? `= vs ${personalComparison.prevMonthShortLabel}`
+                          : `${personalTotalDeltaPct > 0 ? "↑" : "↓"} ${Math.abs(personalTotalDeltaPct)}% vs ${personalComparison.prevMonthShortLabel}`}
+                      </span>
+                    )}
+                </div>
                 <span className="text-xl font-bold text-white mt-1 block font-mono tabular-nums">
                   ${Math.round(totalPersonalExpenses).toLocaleString("es-AR")}
                 </span>
@@ -1378,13 +1693,45 @@ export function PersonalDashboardView({
               </div>
 
               <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-3.5 shadow-sm">
-                <span className="text-[11px] font-medium text-zinc-300 block">Ticket Promedio</span>
-                <span className="text-xl font-bold text-white mt-1 block font-mono tabular-nums">
-                  ${averagePersonalExpense.toLocaleString("es-AR")}
-                </span>
-                <span className="text-[10px] text-zinc-400 font-medium block mt-0.5">
-                  por compra personal
-                </span>
+                {personalPaceMetric.mode === "daily" ? (
+                  <>
+                    <span className="text-[11px] font-medium text-zinc-300 block">
+                      Disponible por día
+                    </span>
+                    <span
+                      className={`text-xl font-bold mt-1 block font-mono tabular-nums ${
+                        personalPaceMetric.isOverBudget ? "text-rose-400" : "text-emerald-400"
+                      }`}
+                    >
+                      ${personalPaceMetric.amountPerDay.toLocaleString("es-AR")}
+                    </span>
+                    <span className="text-[10px] text-zinc-400 font-medium block mt-0.5 tabular-nums">
+                      {personalPaceMetric.isOverBudget
+                        ? "Presupuesto excedido"
+                        : `quedan ${personalPaceMetric.daysLeft} ${
+                            personalPaceMetric.daysLeft === 1 ? "día" : "días"
+                          }`}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-[11px] font-medium text-zinc-300 block">
+                      Tasa de Ahorro
+                    </span>
+                    <span
+                      className={`text-xl font-bold mt-1 block font-mono tabular-nums ${
+                        personalPaceMetric.savingsPct >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {personalPaceMetric.savingsPct}%
+                    </span>
+                    <span className="text-[10px] text-zinc-400 font-medium block mt-0.5 font-mono tabular-nums">
+                      {personalPaceMetric.remainingPool >= 0
+                        ? `$${Math.round(personalPaceMetric.remainingPool).toLocaleString("es-AR")} remanente`
+                        : `$${Math.round(Math.abs(personalPaceMetric.remainingPool)).toLocaleString("es-AR")} excedido`}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
 
@@ -1444,11 +1791,142 @@ export function PersonalDashboardView({
             </div>
           </div>
 
+          {/* Fijos y Esenciales vs. Variables (Personal) */}
+          {localExpenses.length > 0 && (
+            <div className="super-card rounded-3xl p-5">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                  Fijos y Esenciales vs. Variables
+                </h3>
+                <span className="text-[10px] text-zinc-400 font-medium">
+                  Estructura del mes
+                </span>
+              </div>
+
+              <div className="w-full h-2.5 rounded-full overflow-hidden bg-zinc-800/90 border border-white/[0.08] flex mb-3.5">
+                {personalStructureSplit.committedPct > 0 && (
+                  <div
+                    className="h-full bg-indigo-500 transition-all duration-300"
+                    style={{ width: `${personalStructureSplit.committedPct}%` }}
+                  />
+                )}
+                {personalStructureSplit.variablePct > 0 && (
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-300"
+                    style={{ width: `${personalStructureSplit.variablePct}%` }}
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="bg-indigo-950/25 border border-indigo-500/25 rounded-2xl p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-indigo-300 flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-indigo-400" />
+                      Fijos y Esenciales
+                    </span>
+                    <span className="text-[11px] font-bold text-indigo-200 tabular-nums">
+                      {personalStructureSplit.committedPct}%
+                    </span>
+                  </div>
+                  <span className="text-base font-bold text-white block mt-1 font-mono tabular-nums">
+                    ${Math.round(personalStructureSplit.committedAmount).toLocaleString("es-AR")}
+                  </span>
+                  <span className="text-[10px] text-zinc-400 block mt-0.5">
+                    {personalStructureSplit.committedCount} · cuotas, recurrentes, servicios
+                  </span>
+                </div>
+
+                <div className="bg-amber-950/20 border border-amber-500/25 rounded-2xl p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-amber-400" />
+                      Variables
+                    </span>
+                    <span className="text-[11px] font-bold text-amber-200 tabular-nums">
+                      {personalStructureSplit.variablePct}%
+                    </span>
+                  </div>
+                  <span className="text-base font-bold text-white block mt-1 font-mono tabular-nums">
+                    ${Math.round(personalStructureSplit.variableAmount).toLocaleString("es-AR")}
+                  </span>
+                  <span className="text-[10px] text-zinc-400 block mt-0.5">
+                    {personalStructureSplit.variableCount} · compras del día a día
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Mayores Gastos Personales (Top 3) */}
+          {personalTopExpenses.length > 0 && (
+            <div className="super-card rounded-3xl p-5">
+              <div className="flex items-center justify-between mb-3.5">
+                <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
+                  Mayores Gastos del Mes
+                </h3>
+                <span className="text-[10px] text-zinc-400 font-medium">
+                  Top {personalTopExpenses.length}
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {personalTopExpenses.map((exp, idx) => {
+                  const pct =
+                    totalPersonalExpenses > 0
+                      ? Math.round((exp.amount / totalPersonalExpenses) * 100)
+                      : 0;
+                  const catName = exp.category?.name || "Varios";
+                  return (
+                    <div
+                      key={exp.id}
+                      className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.06]"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-5 h-5 rounded-full bg-white/[0.07] text-[10px] font-bold text-zinc-300 flex items-center justify-center shrink-0 tabular-nums">
+                          {idx + 1}
+                        </span>
+                        <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0">
+                          <CategoryIcon name={catName} className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-xs font-semibold text-white block truncate">
+                            {exp.title}
+                          </span>
+                          <span className="text-[10px] text-zinc-400 block truncate">
+                            {catName}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-xs font-bold text-white font-mono tabular-nums block">
+                          ${Math.round(exp.amount).toLocaleString("es-AR")}
+                        </span>
+                        <span className="text-[10px] text-zinc-400 tabular-nums">
+                          {pct}% del mes
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Categorías Personales */}
           <div className="super-card rounded-3xl p-5">
-            <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider mb-4">
-              Gastos por Categoría
-            </h3>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
+                Gastos por Categoría
+              </h3>
+              {personalComparison && personalComparison.prevTotalSpent > 0 && (
+                <span className="text-[10px] text-zinc-400 font-medium">
+                  vs. {personalComparison.prevMonthShortLabel}
+                </span>
+              )}
+            </div>
 
             {sortedCategories.length === 0 ? (
               <p className="text-xs text-zinc-400 italic py-2">Sin gastos personales registrados.</p>
@@ -1456,21 +1934,40 @@ export function PersonalDashboardView({
               <div className="space-y-3.5">
                 {sortedCategories.map((cat) => {
                   const pct = totalPersonalExpenses > 0 ? (cat.amount / totalPersonalExpenses) * 100 : 0;
+                  const prevCatAmount = personalComparison?.prevByCategory[cat.name] ?? 0;
+                  const catDelta = personalComparison
+                    ? computeDeltaPct(cat.amount, prevCatAmount)
+                    : null;
                   return (
                     <div key={cat.name} className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200">
+                      <div className="flex items-center justify-between text-xs gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0">
                             <CategoryIcon name={cat.name} className="w-3.5 h-3.5" />
                           </div>
-                          <span className="font-semibold text-white">{cat.name}</span>
-                          <span className="text-zinc-400 text-[10px]">({cat.count})</span>
+                          <span className="font-semibold text-white truncate">{cat.name}</span>
+                          <span className="text-zinc-400 text-[10px] shrink-0">({cat.count})</span>
                         </div>
-                        <div className="text-right">
-                          <span className="font-bold text-white mr-2 font-mono tabular-nums">
+                        <div className="flex items-center gap-2 shrink-0">
+                          {catDelta !== null && (
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                                catDelta === 0
+                                  ? "bg-white/[0.06] text-zinc-400"
+                                  : catDelta > 0
+                                  ? "bg-rose-500/15 text-rose-300 border border-rose-500/25"
+                                  : "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
+                              }`}
+                            >
+                              {catDelta === 0 ? "=" : `${catDelta > 0 ? "↑" : "↓"} ${Math.abs(catDelta)}%`}
+                            </span>
+                          )}
+                          <span className="font-bold text-white font-mono tabular-nums">
                             ${Math.round(cat.amount).toLocaleString("es-AR")}
                           </span>
-                          <span className="text-zinc-300 font-bold tabular-nums">{Math.round(pct)}%</span>
+                          <span className="text-zinc-300 font-bold tabular-nums w-8 text-right">
+                            {Math.round(pct)}%
+                          </span>
                         </div>
                       </div>
 

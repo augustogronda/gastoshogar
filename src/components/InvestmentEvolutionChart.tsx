@@ -493,7 +493,11 @@ export function InvestmentEvolutionChart({
             </span>
             <span className="text-[11px] opacity-90">
               ({isPositive ? "+" : ""}
-              {periodPct.toFixed(2)}%)
+              {periodPct.toLocaleString("es-AR", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+              %)
             </span>
           </div>
 
