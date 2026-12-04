@@ -1,7 +1,7 @@
 {
-  "version": "1.31.0",
-  "build": 2026120401,
-  "releasedAt": "2026-12-04T00:25:00Z",
-  "title": "Búsqueda en todos los meses y nuevo tablero de Análisis",
-  "description": "Buscador histórico de gastos en Hogar y Personal agrupado por mes, y pestaña de Análisis renovada con disponible por día, tasa de ahorro, Fijos y Esenciales vs. Variables, Top 3 gastos y comparativa vs. mes anterior."
+  "version": "1.32.0",
+  "build": 2026120402,
+  "releasedAt": "2026-12-04T00:44:00Z",
+  "title": "Detalle de rendimientos de inversiones, VCP CAFCI mejorado y destino de remanente",
+  "description": "Modal de detalle al abrir cada inversión con capital inicial, valor actual, ganancia neta, TNA estimada y suma de aportes; refresh real de VCP oficial CAFCI; selector rápido de banco/broker; y acreditación del remanente mensual directo a inversiones existentes."
 }

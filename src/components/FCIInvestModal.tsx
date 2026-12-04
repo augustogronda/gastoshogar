@@ -19,6 +19,7 @@ import {
 } from "./ui/icons";
 import {
   transferSurplusToFCIAction,
+  transferSurplusToSharedInvestmentAction,
   updateFCIValueAction,
   createFCIWithdrawalAction,
   deleteFCIWithdrawalAction,
@@ -28,7 +29,9 @@ import {
 import {
   POPULAR_ARGENTINA_FCIS,
   CafciFundQuote,
+  HydratedInvestment,
 } from "@/lib/investments-service";
+import { extractPocketFromNotes } from "@/lib/investment-pockets";
 import { FormattedNumberInput } from "./ui/FormattedNumberInput";
 import { formatNumberToAr, parseArNumber } from "@/lib/number-format";
 import { triggerHaptic } from "@/lib/haptics";
@@ -53,7 +56,9 @@ interface FCIInvestModalProps {
   userABalance?: { name: string; quotaPct: number };
   userBBalance?: { name: string; quotaPct: number };
   withdrawals?: FCIWithdrawalItem[];
+  sharedInvestments?: HydratedInvestment[];
   onOptimisticUpdateValue?: (newVal: number, newName: string) => void;
+  onSurplusInvested?: () => Promise<void> | void;
 }
 
 export function FCIInvestModal({
@@ -68,7 +73,9 @@ export function FCIInvestModal({
   userABalance,
   userBBalance,
   withdrawals = [],
+  sharedInvestments = [],
   onOptimisticUpdateValue,
+  onSurplusInvested,
 }: FCIInvestModalProps) {
   const [mounted, setMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<"INVEST" | "WITHDRAW">("INVEST");
@@ -88,6 +95,10 @@ export function FCIInvestModal({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Destino seleccionado al pasar el remanente ("LEGACY_FCI" o ID de una inversión existente)
+  const [selectedTargetId, setSelectedTargetId] = useState<string>("LEGACY_FCI");
+  const [surplusAmountInput, setSurplusAmountInput] = useState<string>("");
+
   // Estados del Formulario de Retiro
   const [withdrawAmount, setWithdrawAmount] = useState<string>("");
   const [withdrawDestination, setWithdrawDestination] = useState<"POOL_FUND" | "CUSTOM_USE">("POOL_FUND");
@@ -106,8 +117,15 @@ export function FCIInvestModal({
       setFciSearchQuery("");
       setFciSearchResults([]);
       setErrorMsg(null);
+      setSurplusAmountInput(
+        surplusAmount > 0 ? formatNumberToAr(surplusAmount, { maxDecimals: 2 }) : ""
+      );
+      // Si hay inversiones existentes en cartera, preseleccionar la primera para agilizar
+      setSelectedTargetId(
+        sharedInvestments.length > 0 ? sharedInvestments[0].id : "LEGACY_FCI"
+      );
     }
-  }, [isOpen, currentFundValue, fundName]);
+  }, [isOpen, currentFundValue, fundName, surplusAmount, sharedInvestments]);
 
   useEffect(() => {
     if (!isUpdatingValue || !fciSearchQuery.trim()) {
@@ -131,16 +149,44 @@ export function FCIInvestModal({
   if (!isOpen || !mounted) return null;
 
   const handleTransfer = async () => {
-    if (!fundId || surplusAmount <= 0) return;
+    const chosenAmount = parseArNumber(surplusAmountInput) || surplusAmount;
+    if (chosenAmount <= 0) return;
+
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      await transferSurplusToFCIAction(periodId, fundId);
+      if (selectedTargetId !== "LEGACY_FCI") {
+        const targetInv = sharedInvestments.find((i) => i.id === selectedTargetId);
+        if (!targetInv) {
+          throw new Error("Inversión destino no encontrada.");
+        }
+        const isDirect =
+          (targetInv.assetType === "FCI" ||
+            targetInv.assetType === "PLAZO_FIJO" ||
+            targetInv.assetType === "ON" ||
+            targetInv.assetType === "OTRO") &&
+          targetInv.quantity === 1;
+
+        await transferSurplusToSharedInvestmentAction({
+          periodId,
+          fundId,
+          investmentId: targetInv.id,
+          amountArs: chosenAmount,
+          unitPrice: isDirect ? null : targetInv.currentPrice,
+        });
+      } else {
+        if (!fundId) return;
+        await transferSurplusToFCIAction(periodId, fundId);
+      }
+
       triggerHaptic("success");
+      if (onSurplusInvested) {
+        await onSurplusInvested();
+      }
       onClose();
     } catch (err: unknown) {
       console.error(err);
-      setErrorMsg(err instanceof Error ? err.message : "Error al transferir al FCI");
+      setErrorMsg(err instanceof Error ? err.message : "Error al transferir el remanente");
     } finally {
       setIsSubmitting(false);
     }
@@ -556,8 +602,8 @@ export function FCIInvestModal({
           {/* PESTAÑA 1: PASAR REMANENTE */}
           {activeTab === "INVEST" ? (
             <div className="space-y-3.5">
-              <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-3.5">
-                <div className="flex justify-between items-center mb-2.5">
+              <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-3.5 space-y-2.5">
+                <div className="flex justify-between items-center">
                   <span className="text-xs font-medium text-zinc-200">Remanente del mes:</span>
                   <span className="text-lg font-bold text-emerald-400 font-mono tabular-nums">
                     ${Math.round(surplusAmount).toLocaleString("es-AR")}
@@ -565,10 +611,24 @@ export function FCIInvestModal({
                 </div>
 
                 {surplusAmount > 0 ? (
-                  <div className="border-t border-white/[0.06] pt-2.5">
+                  <div className="border-t border-white/[0.06] pt-2.5 space-y-2">
                     <p className="text-[11px] text-zinc-300 leading-relaxed">
-                      Este excedente pasa a formar parte del fondo de ahorro conjunto de la pareja para futuros proyectos o imprevistos del hogar.
+                      Elegí si querés acreditar este excedente directamente en una de tus inversiones existentes o en el fondo clásico de ahorro.
                     </p>
+                    {selectedTargetId !== "LEGACY_FCI" && (
+                      <div>
+                        <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block mb-1">
+                          Monto a sumar ($)
+                        </label>
+                        <FormattedNumberInput
+                          maxDecimals={2}
+                          value={surplusAmountInput}
+                          onValueChange={setSurplusAmountInput}
+                          placeholder={formatNumberToAr(surplusAmount, { maxDecimals: 2 })}
+                          className="w-full bg-black/50 border border-white/[0.12] rounded-xl px-3 py-2 text-sm text-white font-mono tabular-nums focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <p className="text-xs text-zinc-400 italic">
@@ -577,20 +637,131 @@ export function FCIInvestModal({
                 )}
               </div>
 
+              {/* Selector de inversiones existentes en cartera + fondo clásico */}
+              {surplusAmount > 0 && !isAlreadyTransferred && sharedInvestments.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-1 block">
+                    ¿Dónde querés acreditar este remanente?
+                  </span>
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                    {sharedInvestments.map((inv) => {
+                      const isSel = selectedTargetId === inv.id;
+                      const { cleanNotes: broker } = extractPocketFromNotes(inv.notes);
+                      const chosenAmt = parseArNumber(surplusAmountInput) || surplusAmount;
+                      const isDirect =
+                        (inv.assetType === "FCI" ||
+                          inv.assetType === "PLAZO_FIJO" ||
+                          inv.assetType === "ON" ||
+                          inv.assetType === "OTRO") &&
+                        inv.quantity === 1;
+                      const addedUnits =
+                        !isDirect && inv.currentPriceArs > 0
+                          ? chosenAmt / inv.currentPriceArs
+                          : null;
+
+                      return (
+                        <button
+                          key={inv.id}
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic(6);
+                            setSelectedTargetId(inv.id);
+                          }}
+                          className={`w-full text-left p-2.5 rounded-xl border transition flex items-center justify-between gap-2 cursor-pointer ${
+                            isSel
+                              ? "bg-emerald-500/15 border-emerald-400/50 ring-1 ring-emerald-400/30"
+                              : "bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06]"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-bold text-white truncate">
+                                {inv.assetType === "FCI" || inv.assetType === "PLAZO_FIJO"
+                                  ? inv.name
+                                  : inv.ticker.replace(".BA", "")}
+                              </span>
+                              <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-white/[0.08] text-zinc-300 shrink-0">
+                                {inv.assetType === "PLAZO_FIJO" ? "PF" : inv.assetType}
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-zinc-400 block truncate mt-0.5">
+                              {broker ? `${broker} · ` : ""}
+                              Actual: ${Math.round(inv.totalValuationArs).toLocaleString("es-AR")}
+                              {addedUnits !== null
+                                ? ` · +${addedUnits.toLocaleString("es-AR", { maximumFractionDigits: 2 })} cuot.`
+                                : ""}
+                            </span>
+                          </div>
+                          <div
+                            className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                              isSel
+                                ? "bg-emerald-500 border-emerald-400 text-white"
+                                : "border-white/25"
+                            }`}
+                          >
+                            {isSel && <Check className="w-2.5 h-2.5" />}
+                          </div>
+                        </button>
+                      );
+                    })}
+
+                    {/* Opción clásica: Fondo FCI Ahorro Pareja */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(6);
+                        setSelectedTargetId("LEGACY_FCI");
+                      }}
+                      className={`w-full text-left p-2.5 rounded-xl border transition flex items-center justify-between gap-2 cursor-pointer ${
+                        selectedTargetId === "LEGACY_FCI"
+                          ? "bg-emerald-500/15 border-emerald-400/50 ring-1 ring-emerald-400/30"
+                          : "bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06]"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-white block truncate">
+                          {fundName || "FCI Ahorro Pareja"} (Fondo clásico)
+                        </span>
+                        <span className="text-[10px] text-zinc-400 block">
+                          Saldo actual: ${Math.round(currentFundValue).toLocaleString("es-AR")}
+                        </span>
+                      </div>
+                      <div
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          selectedTargetId === "LEGACY_FCI"
+                            ? "bg-emerald-500 border-emerald-400 text-white"
+                            : "border-white/25"
+                        }`}
+                      >
+                        {selectedTargetId === "LEGACY_FCI" && <Check className="w-2.5 h-2.5" />}
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {isAlreadyTransferred ? (
                 <div className="bg-emerald-950/25 border border-emerald-500/25 rounded-2xl p-3.5 flex items-center gap-2.5 text-emerald-300 text-xs">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>El excedente de este mes ya fue transferido al FCI.</span>
+                  <span>El excedente de este mes ya fue transferido a inversiones.</span>
                 </div>
               ) : (
                 <button
                   type="button"
                   onClick={handleTransfer}
                   disabled={surplusAmount <= 0 || isSubmitting}
-                  className="w-full min-h-[46px] py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-semibold text-xs sm:text-sm shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2 active:scale-[0.98] transition"
+                  className="w-full min-h-[46px] py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-semibold text-xs sm:text-sm shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2 active:scale-[0.98] transition cursor-pointer"
                 >
                   <ArrowUpRight className="w-4 h-4" />
-                  <span>Pasar Remanente (${Math.round(surplusAmount).toLocaleString("es-AR")})</span>
+                  <span>
+                    {isSubmitting
+                      ? "Acreditando..."
+                      : selectedTargetId !== "LEGACY_FCI"
+                      ? `Sumar $${Math.round(parseArNumber(surplusAmountInput) || surplusAmount).toLocaleString("es-AR")} a ${
+                          sharedInvestments.find((i) => i.id === selectedTargetId)?.name || "Inversión"
+                        }`
+                      : `Pasar Remanente ($${Math.round(surplusAmount).toLocaleString("es-AR")})`}
+                  </span>
                 </button>
               )}
             </div>

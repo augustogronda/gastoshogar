@@ -2881,6 +2881,8 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
         surplusAmount={poolSummary.remainingPool}
         isAlreadyTransferred={!!period.investmentTransfer}
         withdrawals={investmentFund?.withdrawals || []}
+        sharedInvestments={sharedInvestments}
+        onSurplusInvested={handleSilentRefresh}
         onOptimisticUpdateValue={(newVal, newName) => {
           setDashboardData((prev) => {
             if (!prev.investmentFund) return prev;

@@ -188,16 +188,16 @@ export const POPULAR_ARGENTINA_ASSETS = [
 /**
  * Obtiene las cotizaciones de Dólar (MEP, CCL, Blue, Oficial)
  */
-export async function getExchangeRates(): Promise<ExchangeRates> {
+export async function getExchangeRates(forceRefresh = false): Promise<ExchangeRates> {
   const now = Date.now();
-  if (cachedRates && now - cachedRates.timestamp < CACHE_TTL_MS) {
+  if (!forceRefresh && cachedRates && now - cachedRates.timestamp < CACHE_TTL_MS) {
     return cachedRates.rates;
   }
 
   try {
     const res = await fetch("https://dolarapi.com/v1/dolares", {
-      next: { revalidate: 180 }, // 3 minutos
-      signal: AbortSignal.timeout(1800),
+      ...(forceRefresh ? { cache: "no-store" as const } : { next: { revalidate: 180 } }),
+      signal: AbortSignal.timeout(2500),
     });
 
     if (res.ok) {
@@ -236,12 +236,15 @@ export async function getExchangeRates(): Promise<ExchangeRates> {
 /**
  * Obtiene la cotización en tiempo real de un activo mediante Yahoo Finance
  */
-export async function fetchTickerQuote(ticker: string): Promise<MarketQuote | null> {
+export async function fetchTickerQuote(
+  ticker: string,
+  forceRefresh = false
+): Promise<MarketQuote | null> {
   const cleanTicker = ticker.trim().toUpperCase();
   const now = Date.now();
 
   const cached = quoteCache.get(cleanTicker);
-  if (cached && now - cached.timestamp < CACHE_TTL_MS) {
+  if (!forceRefresh && cached && now - cached.timestamp < CACHE_TTL_MS) {
     return cached.quote;
   }
 
@@ -255,8 +258,8 @@ export async function fetchTickerQuote(ticker: string): Promise<MarketQuote | nu
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
       },
-      next: { revalidate: 180 },
-      signal: AbortSignal.timeout(1800),
+      ...(forceRefresh ? { cache: "no-store" as const } : { next: { revalidate: 180 } }),
+      signal: AbortSignal.timeout(2500),
     });
 
     if (!res.ok) {
@@ -453,9 +456,9 @@ function buildFciTicker(fundName: string): string {
  * Obtiene el padrón completo de Fondos Comunes de Inversión (CAFCI) desde ArgentinaDatos API
  * Incluye valor de cuotaparte oficial (VCP) de Mercado de Dinero, Renta Fija, Renta Mixta y Renta Variable
  */
-export async function getCafciCatalog(): Promise<CafciFundQuote[]> {
+export async function getCafciCatalog(forceRefresh = false): Promise<CafciFundQuote[]> {
   const now = Date.now();
-  if (cachedCafciCatalog && now - cachedCafciCatalog.timestamp < CAFCI_CACHE_TTL_MS) {
+  if (!forceRefresh && cachedCafciCatalog && now - cachedCafciCatalog.timestamp < CAFCI_CACHE_TTL_MS) {
     return cachedCafciCatalog.funds;
   }
 
@@ -472,8 +475,10 @@ export async function getCafciCatalog(): Promise<CafciFundQuote[]> {
         const res = await fetch(
           `https://api.argentinadatos.com/v1/finanzas/fci/${ep.key}/ultimo`,
           {
-            next: { revalidate: 86400 }, // 24 horas (1 día)
-            signal: AbortSignal.timeout(2800),
+            ...(forceRefresh
+              ? { cache: "no-store" as const }
+              : { next: { revalidate: 86400 } }),
+            signal: AbortSignal.timeout(4000),
           }
         );
         if (!res.ok) return [];
@@ -624,9 +629,10 @@ export async function searchFciFunds(query: string): Promise<CafciFundQuote[]> {
  */
 export async function fetchFciQuote(
   nameOrTicker: string,
-  referencePrice?: number | null
+  referencePrice?: number | null,
+  forceRefresh = false
 ): Promise<(CafciFundQuote & { recommendedVcp: number }) | null> {
-  const catalog = await getCafciCatalog();
+  const catalog = await getCafciCatalog(forceRefresh);
   if (catalog.length === 0) return null;
 
   const cleanInput = normalizeSearchText(nameOrTicker);
@@ -640,9 +646,10 @@ export async function fetchFciQuote(
     ? normalizeSearchText(preset.name.split("(")[0])
     : normalizeSearchText(nameOrTicker.split("(")[0]);
 
-  // 2. Buscar coincidencia exacta primero, o coincidencia de Clase A / general
+  // 2. Buscar coincidencia exacta primero (por nombre o ticker), o coincidencia de Clase A / general
   let match =
     catalog.find((c) => normalizeSearchText(c.name) === cleanInput) ||
+    catalog.find((c) => normalizeSearchText(c.ticker) === cleanInput) ||
     catalog.find((c) => normalizeSearchText(c.name) === targetName) ||
     catalog.find(
       (c) =>
@@ -711,6 +718,8 @@ export interface HydratedInvestment {
   gainLossPct: number | null;
   dailyChangePct: number | null;
   hasLiveQuote: boolean;
+  quoteSource?: "CAFCI" | "YAHOO" | "MANUAL";
+  quoteDate?: string | null;
 }
 
 export interface PortfolioSummary {
@@ -733,8 +742,13 @@ const portfolioCache = new Map<
 >();
 const PORTFOLIO_CACHE_TTL = 10 * 60 * 1000; // 10 minutos
 
-export function invalidatePortfolioCache() {
+export function invalidatePortfolioCache(includeMarketQuotes = false) {
   portfolioCache.clear();
+  if (includeMarketQuotes) {
+    cachedCafciCatalog = null;
+    quoteCache.clear();
+    cachedRates = null;
+  }
 }
 
 export async function hydrateInvestments(
@@ -752,8 +766,10 @@ export async function hydrateInvestments(
     notes: string | null;
     createdAt: Date | string;
     updatedAt: Date | string;
-  }>
+  }>,
+  options?: { forceRefresh?: boolean }
 ): Promise<{ investments: HydratedInvestment[]; summary: PortfolioSummary }> {
+  const forceRefresh = Boolean(options?.forceRefresh);
   if (rawInvestments.length === 0) {
     const fallbackRates: ExchangeRates = cachedRates?.rates || {
       mep: 1535,
@@ -787,11 +803,11 @@ export async function hydrateInvestments(
 
   const now = Date.now();
   const cached = portfolioCache.get(cacheKey);
-  if (cached && now - cached.timestamp < PORTFOLIO_CACHE_TTL) {
+  if (!forceRefresh && cached && now - cached.timestamp < PORTFOLIO_CACHE_TTL) {
     return cached.data;
   }
 
-  const rates = await getExchangeRates();
+  const rates = await getExchangeRates(forceRefresh);
 
   // Obtener cotizaciones de mercado en paralelo con tolerancia a fallas
   const quotesPromises = rawInvestments.map(async (inv) => {
@@ -802,21 +818,28 @@ export async function hydrateInvestments(
     if (isFciAsset) {
       if (inv.quantity > 0 && inv.quantity !== 1) {
         const refPrice = inv.manualPrice || inv.buyPrice || undefined;
-        const fciQuote = await fetchFciQuote(inv.name || inv.ticker, refPrice);
+        // Intentar primero por nombre y hacer fallback al ticker si el usuario renombró el fondo
+        let fciQuote = inv.name
+          ? await fetchFciQuote(inv.name, refPrice, forceRefresh)
+          : null;
+        if (!fciQuote && inv.ticker) {
+          fciQuote = await fetchFciQuote(inv.ticker, refPrice, forceRefresh);
+        }
         if (fciQuote && fciQuote.recommendedVcp > 0) {
           return {
             id: inv.id,
+            source: "CAFCI" as const,
             quote: {
               ticker: inv.ticker,
               name: fciQuote.name,
               price: fciQuote.recommendedVcp,
               currency: fciQuote.currency,
-              lastUpdated: fciQuote.date || new Date().toISOString(),
+              lastUpdated: fciQuote.date || new Date().toISOString().slice(0, 10),
             } as MarketQuote,
           };
         }
       }
-      return { id: inv.id, quote: null };
+      return { id: inv.id, source: "MANUAL" as const, quote: null };
     }
 
     // Si es Plazo Fijo, ON u otro activo de cotización manual, no consultar Yahoo Finance
@@ -826,16 +849,23 @@ export async function hydrateInvestments(
       inv.ticker.startsWith("PF-") ||
       inv.ticker.startsWith("ON-");
     if (isManualAssetType || (inv.manualPrice && inv.manualPrice > 0)) {
-      return { id: inv.id, quote: null };
+      return { id: inv.id, source: "MANUAL" as const, quote: null };
     }
-    const q = await fetchTickerQuote(inv.ticker);
-    return { id: inv.id, quote: q };
+    const q = await fetchTickerQuote(inv.ticker, forceRefresh);
+    return {
+      id: inv.id,
+      source: q ? ("YAHOO" as const) : ("MANUAL" as const),
+      quote: q,
+    };
   });
 
   const quotesResults = await Promise.all(quotesPromises);
-  const quotesMap = new Map<string, MarketQuote | null>();
+  const quotesMap = new Map<
+    string,
+    { quote: MarketQuote | null; source: "CAFCI" | "YAHOO" | "MANUAL" }
+  >();
   for (const r of quotesResults) {
-    quotesMap.set(r.id, r.quote);
+    quotesMap.set(r.id, { quote: r.quote, source: r.source });
   }
 
   let totalValuationArs = 0;
@@ -844,7 +874,9 @@ export async function hydrateInvestments(
   const typeMap: Record<string, number> = {};
 
   const investments: HydratedInvestment[] = rawInvestments.map((inv) => {
-    const liveQuote = quotesMap.get(inv.id);
+    const quoteEntry = quotesMap.get(inv.id);
+    const liveQuote = quoteEntry?.quote ?? null;
+    const quoteSource = quoteEntry?.source ?? "MANUAL";
     const hasLiveQuote = !!liveQuote;
 
     // Precio unitario
@@ -894,6 +926,8 @@ export async function hydrateInvestments(
       gainLossPct,
       dailyChangePct: liveQuote?.changePercent ?? null,
       hasLiveQuote,
+      quoteSource,
+      quoteDate: liveQuote?.lastUpdated ?? null,
     };
   });
 

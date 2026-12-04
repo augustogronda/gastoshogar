@@ -3200,10 +3200,11 @@ export async function searchFciFundsAction(query: string) {
 
 export async function fetchFciQuoteAction(
   nameOrTicker: string,
-  referencePrice?: number | null
+  referencePrice?: number | null,
+  forceRefresh = false
 ) {
   try {
-    return await fetchFciQuote(nameOrTicker, referencePrice);
+    return await fetchFciQuote(nameOrTicker, referencePrice, forceRefresh);
   } catch (err) {
     console.error(`Error fetching FCI quote for ${nameOrTicker}:`, err);
     return null;
@@ -3302,14 +3303,14 @@ export async function deletePersonalInvestmentAction(id: string) {
 export async function refreshPersonalInvestmentsAction(userId: string) {
   if (!userId) throw new Error("ID de usuario requerido");
 
-  invalidatePortfolioCache();
+  invalidatePortfolioCache(true);
 
   const rawInvestments = await prisma.personalInvestment.findMany({
     where: { userId },
     orderBy: { createdAt: "desc" },
   });
 
-  const hydrated = await hydrateInvestments(rawInvestments);
+  const hydrated = await hydrateInvestments(rawInvestments, { forceRefresh: true });
   return hydrated;
 }
 
@@ -3392,15 +3393,202 @@ export async function deleteSharedInvestmentAction(id: string) {
 export async function refreshSharedInvestmentsAction(householdId: string) {
   if (!householdId) throw new Error("ID de hogar requerido");
 
-  invalidatePortfolioCache();
+  invalidatePortfolioCache(true);
 
   const rawInvestments = await prisma.sharedInvestment.findMany({
     where: { householdId },
     orderBy: { createdAt: "desc" },
   });
 
-  const hydrated = await hydrateInvestments(rawInvestments);
+  const hydrated = await hydrateInvestments(rawInvestments, { forceRefresh: true });
   return hydrated;
+}
+
+/**
+ * Suma un aporte adicional a una inversión existente (Personal o Compartida).
+ * - Si está en modo saldo directo (quantity === 1), suma el monto al saldo y al costo inicial.
+ * - Si está en cuotapartes/nominales, calcula las nuevas unidades al precio unitario indicado
+ *   y recalcula automáticamente el precio promedio ponderado de compra (buyPrice).
+ */
+export async function addFundsToInvestmentAction(params: {
+  scope: "personal" | "shared";
+  investmentId: string;
+  amount: number; // Monto en la moneda de la inversión (o en ARS si es ARS)
+  unitPrice?: number | null; // Precio/VCP actual por unidad (requerido si quantity !== 1)
+}) {
+  const amount = Number(params.amount);
+  if (!params.investmentId || isNaN(amount) || amount <= 0) {
+    throw new Error("Ingresá un monto válido mayor a 0.");
+  }
+
+  const inv =
+    params.scope === "shared"
+      ? await prisma.sharedInvestment.findUnique({ where: { id: params.investmentId } })
+      : await prisma.personalInvestment.findUnique({ where: { id: params.investmentId } });
+
+  if (!inv) {
+    throw new Error("Inversión no encontrada.");
+  }
+
+  const isDirectBalance =
+    (inv.assetType === "FCI" ||
+      inv.assetType === "PLAZO_FIJO" ||
+      inv.assetType === "ON" ||
+      inv.assetType === "OTRO") &&
+    inv.quantity === 1;
+
+  let nextQuantity = inv.quantity;
+  let nextBuyPrice = inv.buyPrice;
+  let nextManualPrice = inv.manualPrice;
+
+  if (isDirectBalance) {
+    const currentVal = inv.manualPrice ?? inv.buyPrice ?? 0;
+    const currentCost = inv.buyPrice ?? currentVal;
+    nextManualPrice = Number((currentVal + amount).toFixed(2));
+    nextBuyPrice = Number((currentCost + amount).toFixed(2));
+  } else {
+    const effectiveUnitPrice =
+      params.unitPrice && params.unitPrice > 0
+        ? params.unitPrice
+        : inv.manualPrice && inv.manualPrice > 0
+        ? inv.manualPrice
+        : inv.buyPrice && inv.buyPrice > 0
+        ? inv.buyPrice
+        : 0;
+
+    if (effectiveUnitPrice <= 0) {
+      throw new Error("Se necesita un valor de cuotaparte / precio unitario válido para sumar el aporte.");
+    }
+
+    const addedUnits = amount / effectiveUnitPrice;
+    const prevQty = Math.max(0, inv.quantity);
+    nextQuantity = Number((prevQty + addedUnits).toFixed(6));
+
+    // Recalcular precio promedio ponderado de compra
+    const prevBuyPrice =
+      inv.buyPrice && inv.buyPrice > 0 ? inv.buyPrice : effectiveUnitPrice;
+    const totalCost = prevQty * prevBuyPrice + amount;
+    nextBuyPrice = nextQuantity > 0 ? Number((totalCost / nextQuantity).toFixed(6)) : effectiveUnitPrice;
+
+    // Si tenía precio manual guardado, actualizarlo al precio vigente del aporte
+    if (inv.manualPrice && inv.manualPrice > 0) {
+      nextManualPrice = Number(effectiveUnitPrice.toFixed(6));
+    }
+  }
+
+  if (params.scope === "shared") {
+    await prisma.sharedInvestment.update({
+      where: { id: inv.id },
+      data: {
+        quantity: nextQuantity,
+        buyPrice: nextBuyPrice,
+        manualPrice: nextManualPrice,
+      },
+    });
+  } else {
+    await prisma.personalInvestment.update({
+      where: { id: inv.id },
+      data: {
+        quantity: nextQuantity,
+        buyPrice: nextBuyPrice,
+        manualPrice: nextManualPrice,
+      },
+    });
+  }
+
+  invalidatePortfolioCache();
+  revalidatePath("/");
+  return {
+    success: true,
+    quantity: nextQuantity,
+    buyPrice: nextBuyPrice,
+    manualPrice: nextManualPrice,
+  };
+}
+
+/**
+ * Acredita el remanente mensual del hogar directamente en una inversión existente
+ * de la cartera compartida (recalculando cuotapartes y precio promedio de compra)
+ * y marca el período como invertido.
+ */
+export async function transferSurplusToSharedInvestmentAction(params: {
+  periodId: string;
+  fundId?: string;
+  investmentId: string;
+  amountArs: number;
+  unitPrice?: number | null;
+}) {
+  const amountArs = Number(params.amountArs);
+  if (!params.periodId || !params.investmentId || isNaN(amountArs) || amountArs <= 0) {
+    throw new Error("Datos inválidos para invertir el remanente.");
+  }
+
+  const [period, inv] = await Promise.all([
+    prisma.monthlyPeriod.findUnique({
+      where: { id: params.periodId },
+      include: {
+        incomes: true,
+        expenses: true,
+        investmentTransfer: true,
+        fciWithdrawals: true,
+      },
+    }),
+    prisma.sharedInvestment.findUnique({
+      where: { id: params.investmentId },
+    }),
+  ]);
+
+  if (!period) throw new Error("Período no encontrado.");
+  if (!inv) throw new Error("Inversión destino no encontrada.");
+
+  // Si la inversión está en USD, convertir monto ARS a USD MEP
+  let amountInInvCurrency = amountArs;
+  if (inv.currency === "USD") {
+    const rates = await getExchangeRates();
+    const mep = rates.mep > 0 ? rates.mep : 1535;
+    amountInInvCurrency = amountArs / mep;
+  }
+
+  await addFundsToInvestmentAction({
+    scope: "shared",
+    investmentId: inv.id,
+    amount: amountInInvCurrency,
+    unitPrice: params.unitPrice,
+  });
+
+  // Registrar el aporte del período si todavía no fue marcado como transferido y hay fundId
+  if (!period.investmentTransfer && params.fundId) {
+    const fciWithdrawnToPool = (period.fciWithdrawals || [])
+      .filter((w) => w.destination === "POOL_FUND")
+      .reduce((acc, w) => acc + w.amount, 0);
+    const memberCarriedOver = period.incomes.reduce(
+      (acc, i) => acc + (i.carriedOverAmount || 0),
+      0
+    );
+    const totalPool =
+      period.incomes.reduce((acc, i) => acc + i.targetPoolAmount, 0) +
+      memberCarriedOver +
+      (period.carriedOverBalance || 0) +
+      fciWithdrawnToPool;
+
+    const [incA, incB] = period.incomes;
+    const ratioA = totalPool > 0 && incA ? incA.targetPoolAmount / totalPool : 0.5;
+    const ratioB = totalPool > 0 && incB ? incB.targetPoolAmount / totalPool : 0.5;
+
+    await prisma.investmentContribution.create({
+      data: {
+        fundId: params.fundId,
+        periodId: params.periodId,
+        amount: amountArs,
+        userAQuota: amountArs * ratioA,
+        userBQuota: amountArs * ratioB,
+      },
+    });
+  }
+
+  invalidatePortfolioCache();
+  revalidatePath("/");
+  return { success: true, amountArs };
 }
 
 // ==========================================

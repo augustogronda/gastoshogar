@@ -21,6 +21,7 @@ import {
   ArrowUpDown,
 } from "lucide-react";
 import { PersonalInvestmentModal } from "./PersonalInvestmentModal";
+import { InvestmentDetailModal } from "./InvestmentDetailModal";
 import { PocketManagerModal } from "./PocketManagerModal";
 import { SetTargetModal } from "./SetTargetModal";
 import { PocketPriorityModal } from "./PocketPriorityModal";
@@ -134,6 +135,7 @@ export function PersonalInvestmentsView({
     useState<string>("CEDEAR");
   const [editingInvestment, setEditingInvestment] =
     useState<HydratedInvestment | null>(null);
+  const [detailInvestmentId, setDetailInvestmentId] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -526,7 +528,12 @@ export function PersonalInvestmentsView({
         inv.manualPrice ||
         inv.totalValuationArs ||
         0;
-      const quote = await fetchFciQuoteAction(inv.name || inv.ticker, currentAmount);
+      let quote = inv.name
+        ? await fetchFciQuoteAction(inv.name, currentAmount, true)
+        : null;
+      if (!quote && inv.ticker) {
+        quote = await fetchFciQuoteAction(inv.ticker, currentAmount, true);
+      }
       if (quote) {
         setQuickFciQuote(quote);
         const vcp = quote.recommendedVcp || quote.vcpUnit;
@@ -1361,8 +1368,23 @@ export function PersonalInvestmentsView({
                   key={inv.id}
                   className="super-card-subtle rounded-2xl p-3.5 border border-white/[0.08] space-y-2.5"
                 >
-                  {/* FILA 1: Activo + Badges a la izquierda / Valuación a la derecha */}
-                  <div className="flex items-start justify-between gap-2">
+                  {/* FILA 1: Activo + Badges a la izquierda / Valuación a la derecha (clickeable para ver detalle y rendimientos) */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      triggerHaptic(6);
+                      setDetailInvestmentId(inv.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setDetailInvestmentId(inv.id);
+                      }
+                    }}
+                    className="flex items-start justify-between gap-2 cursor-pointer group/inv rounded-xl -m-1 p-1 hover:bg-white/[0.03] transition"
+                    title="Tocar para ver detalle y rendimientos"
+                  >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-zinc-800/80 border border-white/[0.08] flex items-center justify-center font-bold text-[11px] text-white font-mono shrink-0">
                         {inv.assetType === "FCI"
@@ -1864,6 +1886,27 @@ export function PersonalInvestmentsView({
             : 0
         }
         onSaveTarget={handleSaveTarget}
+      />
+
+      {/* Modal de Detalle y Rendimientos de la Posición */}
+      <InvestmentDetailModal
+        isOpen={Boolean(detailInvestmentId)}
+        onClose={() => setDetailInvestmentId(null)}
+        investment={investments.find((i) => i.id === detailInvestmentId) || null}
+        scope={householdId ? "shared" : "personal"}
+        totalPortfolioArs={totalValuationArs}
+        mepRate={mepRate}
+        availablePockets={availablePockets}
+        isRefreshingQuotes={isRefreshing}
+        onForceRefreshQuotes={handleRefresh}
+        onOpenEdit={(target) => {
+          setEditingInvestment(target);
+          setIsModalOpen(true);
+        }}
+        onOpenQuickEdit={(target) => {
+          handleOpenQuickEdit(target);
+        }}
+        onFundsAdded={handleRefresh}
       />
 
       {/* Modal de Prioridad y Reordenamiento de Bolsas */}

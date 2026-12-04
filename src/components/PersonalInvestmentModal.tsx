@@ -1379,18 +1379,51 @@ export function PersonalInvestmentModal({
             </div>
           </div>
 
-          {/* Banco / Broker */}
-          <div>
-            <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block mb-1">
-              Banco / Broker / Entidad (Opcional)
+          {/* Banco / Broker / Dónde está el dinero */}
+          <div className="space-y-1.5">
+            <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">
+              ¿Dónde está el dinero? (Banco / Broker)
             </label>
             <input
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Ej: Banco Galicia, Balanz, IOL, Cocos, Santander..."
+              placeholder="Ej: Banco Galicia, Balanz, IOL, Cocos, Mercado Pago..."
               className="w-full bg-zinc-900 border border-white/[0.1] rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
             />
+            <div className="flex flex-wrap gap-1 pt-0.5">
+              {[
+                "Banco Galicia",
+                "Balanz",
+                "IOL",
+                "Cocos",
+                "Mercado Pago",
+                "Santander",
+                "BBVA",
+                "Brubank",
+                "Ualá",
+                "Personal Pay",
+              ].map((entity) => {
+                const isSelected = notes.trim().toLowerCase() === entity.toLowerCase();
+                return (
+                  <button
+                    key={entity}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(6);
+                      setNotes(isSelected ? "" : entity);
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition active:scale-95 ${
+                      isSelected
+                        ? "bg-indigo-500/25 text-indigo-200 border-indigo-400/50"
+                        : "bg-white/[0.03] text-zinc-400 border-white/[0.07] hover:text-white hover:bg-white/[0.07]"
+                    }`}
+                  >
+                    {entity}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </form>
 
