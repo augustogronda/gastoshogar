@@ -14,6 +14,9 @@ import {
   Sparkles,
   Check,
   Calendar,
+  Trash2,
+  History,
+  Minus,
 } from "lucide-react";
 import { HydratedInvestment } from "@/lib/investments-service";
 import {
@@ -23,7 +26,12 @@ import {
 } from "@/lib/investment-pockets";
 import { FormattedNumberInput } from "./ui/FormattedNumberInput";
 import { parseArNumber } from "@/lib/number-format";
-import { addFundsToInvestmentAction } from "@/app/actions";
+import {
+  getInvestmentMovementsAction,
+  addInvestmentMovementAction,
+  deleteInvestmentMovementAction,
+  InvestmentMovementItem,
+} from "@/app/actions";
 import { triggerHaptic } from "@/lib/haptics";
 
 interface InvestmentDetailModalProps {
@@ -73,21 +81,50 @@ export function InvestmentDetailModal({
 }: InvestmentDetailModalProps) {
   const [mounted, setMounted] = useState(false);
   const [showAddFunds, setShowAddFunds] = useState(false);
+  const [movementType, setMovementType] = useState<"DEPOSIT" | "WITHDRAWAL">("DEPOSIT");
+  const [movementMode, setMovementMode] = useState<"new" | "historical">("historical");
   const [addAmount, setAddAmount] = useState("");
+  const [movementDate, setMovementDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [movementNote, setMovementNote] = useState("");
   const [isSubmittingAdd, setIsSubmittingAdd] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+  const [movements, setMovements] = useState<InvestmentMovementItem[]>([]);
+  const [isLoadingMovements, setIsLoadingMovements] = useState(false);
+  const [deletingMovementId, setDeletingMovementId] = useState<string | null>(null);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   useEffect(() => {
-    if (isOpen) {
-      setShowAddFunds(false);
-      setAddAmount("");
-      setAddError(null);
-    }
-  }, [isOpen, investment?.id]);
+    if (!isOpen || !investment?.id) return;
+    setShowAddFunds(false);
+    setMovementType("DEPOSIT");
+    setMovementMode("historical");
+    setAddAmount("");
+    setMovementDate(new Date().toISOString().slice(0, 10));
+    setMovementNote("");
+    setAddError(null);
+
+    let active = true;
+    setIsLoadingMovements(true);
+    getInvestmentMovementsAction({ scope, investmentId: investment.id })
+      .then((rows) => {
+        if (active) setMovements(rows);
+      })
+      .catch(() => {
+        if (active) setMovements([]);
+      })
+      .finally(() => {
+        if (active) setIsLoadingMovements(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, investment?.id, scope]);
 
   if (!isOpen || !mounted || !investment) return null;
 
@@ -137,11 +174,33 @@ export function InvestmentDetailModal({
 
   const parsedAddAmount = parseArNumber(addAmount);
   const previewAddedUnits =
+    movementMode === "new" &&
     !isDirectBalance &&
     parsedAddAmount > 0 &&
     investment.currentPrice > 0
       ? parsedAddAmount / investment.currentPrice
       : null;
+
+  const totalDepositsFromHistory = movements
+    .filter((m) => m.type === "DEPOSIT")
+    .reduce((acc, m) => acc + m.amount, 0);
+  const totalWithdrawalsFromHistory = movements
+    .filter((m) => m.type === "WITHDRAWAL")
+    .reduce((acc, m) => acc + m.amount, 0);
+  const netInvestedFromHistory = Math.max(
+    0,
+    totalDepositsFromHistory - totalWithdrawalsFromHistory
+  );
+
+  const currencySymbol = investment.currency === "USD" ? "u$s " : "$";
+
+  const refreshMovements = async () => {
+    const rows = await getInvestmentMovementsAction({
+      scope,
+      investmentId: investment.id,
+    });
+    setMovements(rows);
+  };
 
   const handleAddFundsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -153,22 +212,45 @@ export function InvestmentDetailModal({
     setIsSubmittingAdd(true);
     setAddError(null);
     try {
-      await addFundsToInvestmentAction({
+      await addInvestmentMovementAction({
         scope,
         investmentId: investment.id,
+        type: movementType,
         amount: parsedAddAmount,
+        date: movementDate,
+        note: movementNote.trim() || null,
+        mode: movementMode,
         unitPrice: isDirectBalance ? null : investment.currentPrice,
       });
       triggerHaptic("success");
       setShowAddFunds(false);
       setAddAmount("");
+      setMovementNote("");
+      await refreshMovements();
       if (onFundsAdded) {
         await onFundsAdded();
       }
     } catch (err: unknown) {
-      setAddError(err instanceof Error ? err.message : "Error al sumar aporte");
+      setAddError(err instanceof Error ? err.message : "Error al guardar movimiento");
     } finally {
       setIsSubmittingAdd(false);
+    }
+  };
+
+  const handleDeleteMovement = async (movementId: string) => {
+    setDeletingMovementId(movementId);
+    setAddError(null);
+    try {
+      await deleteInvestmentMovementAction({ scope, movementId });
+      triggerHaptic(10);
+      await refreshMovements();
+      if (onFundsAdded) {
+        await onFundsAdded();
+      }
+    } catch (err: unknown) {
+      setAddError(err instanceof Error ? err.message : "Error al eliminar movimiento");
+    } finally {
+      setDeletingMovementId(null);
     }
   };
 
@@ -287,7 +369,9 @@ export function InvestmentDetailModal({
             {hasPnl ? (
               <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-white/[0.08]">
                 <div className="bg-black/30 rounded-xl p-2.5 border border-white/[0.05]">
-                  <span className="text-[10px] text-zinc-400 block">Capital Inicial</span>
+                  <span className="text-[10px] text-zinc-400 block">
+                    {movements.length > 0 ? "Total Puesto" : "Capital Inicial"}
+                  </span>
                   <span className="text-sm font-bold text-white font-mono tabular-nums block mt-0.5">
                     ${Math.round(investment.totalCostArs ?? 0).toLocaleString("es-AR")}
                   </span>
@@ -439,75 +523,265 @@ export function InvestmentDetailModal({
             )}
           </div>
 
-          {/* Panel Rápido: Sumar Aporte / Compra adicional */}
-          {showAddFunds ? (
-            <form
-              onSubmit={handleAddFundsSubmit}
-              className="rounded-2xl p-3.5 bg-emerald-950/25 border border-emerald-500/30 space-y-2.5 animate-fade-in"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                  <Plus className="w-3.5 h-3.5" />
-                  Sumar aporte a esta inversión
+          {/* Historial de Aportes y Retiros dentro de la posición */}
+          <div className="rounded-2xl p-3.5 bg-white/[0.03] border border-white/[0.08] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <History className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="text-[11px] font-bold text-zinc-200 uppercase tracking-wider truncate">
+                  Historial de Aportes ({movements.length})
                 </span>
+              </div>
+              {!showAddFunds && (
                 <button
                   type="button"
-                  onClick={() => setShowAddFunds(false)}
-                  className="text-[11px] text-zinc-400 hover:text-white cursor-pointer"
+                  onClick={() => {
+                    triggerHaptic(8);
+                    setShowAddFunds(true);
+                  }}
+                  className="px-2.5 py-1 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 text-[11px] font-bold text-emerald-200 flex items-center gap-1 transition active:scale-95 shrink-0 cursor-pointer"
                 >
-                  Cancelar
+                  <Plus className="w-3 h-3" />
+                  <span>Registrar</span>
                 </button>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold text-zinc-300 uppercase tracking-wider block mb-1">
-                  Monto a sumar ({investment.currency === "USD" ? "u$s" : "$"})
-                </label>
-                <FormattedNumberInput
-                  maxDecimals={2}
-                  value={addAmount}
-                  onValueChange={setAddAmount}
-                  placeholder="Ej: 150.000"
-                  className="w-full bg-black/50 border border-emerald-500/30 rounded-xl px-3 py-2 text-sm text-white font-mono tabular-nums focus:outline-none focus:border-emerald-400"
-                />
-              </div>
-
-              {previewAddedUnits !== null && (
-                <p className="text-[11px] text-emerald-200/90 leading-snug">
-                  Se sumarán{" "}
-                  <strong className="font-mono text-white">
-                    +{previewAddedUnits.toLocaleString("es-AR", { maximumFractionDigits: 4 })}
-                  </strong>{" "}
-                  {investment.assetType === "FCI" ? "cuotapartes" : "unidades"} al valor actual y se recalculará tu precio promedio de compra.
-                </p>
               )}
+            </div>
 
-              {addError && (
-                <p className="text-[11px] text-rose-300 font-medium">{addError}</p>
-              )}
-
-              <button
-                type="submit"
-                disabled={isSubmittingAdd}
-                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+            {/* Formulario para agregar movimiento */}
+            {showAddFunds && (
+              <form
+                onSubmit={handleAddFundsSubmit}
+                className="rounded-2xl p-3 bg-emerald-950/25 border border-emerald-500/30 space-y-2.5 animate-fade-in"
               >
-                <Check className="w-3.5 h-3.5" />
-                <span>{isSubmittingAdd ? "Guardando..." : "Confirmar aporte"}</span>
-              </button>
-            </form>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic(8);
-                setShowAddFunds(true);
-              }}
-              className="w-full py-2.5 px-3.5 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-200 text-xs font-bold flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer"
-            >
-              <Plus className="w-4 h-4 text-emerald-400" />
-              <span>Sumar aporte / nueva compra</span>
-            </button>
-          )}
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-emerald-300">
+                    Registrar movimiento
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddFunds(false)}
+                    className="text-[11px] text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+
+                {/* Tipo: Aporte vs Retiro */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMovementType("DEPOSIT")}
+                    className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 border transition cursor-pointer ${
+                      movementType === "DEPOSIT"
+                        ? "bg-emerald-600/30 border-emerald-400 text-emerald-200"
+                        : "bg-black/30 border-white/[0.08] text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Aporte</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMovementType("WITHDRAWAL")}
+                    className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 border transition cursor-pointer ${
+                      movementType === "WITHDRAWAL"
+                        ? "bg-rose-600/30 border-rose-400 text-rose-200"
+                        : "bg-black/30 border-white/[0.08] text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    <Minus className="w-3 h-3" />
+                    <span>Retiro</span>
+                  </button>
+                </div>
+
+                {/* Modo: Histórico (no duplica saldo actual) vs Nuevo (suma al saldo actual) */}
+                <div className="space-y-1">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setMovementMode("historical")}
+                      className={`py-1.5 px-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                        movementMode === "historical"
+                          ? "bg-indigo-600/30 border-indigo-400 text-indigo-200"
+                          : "bg-black/30 border-white/[0.08] text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Ya en saldo actual
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMovementMode("new")}
+                      className={`py-1.5 px-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                        movementMode === "new"
+                          ? "bg-emerald-600/30 border-emerald-400 text-emerald-200"
+                          : "bg-black/30 border-white/[0.08] text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Nuevo de hoy
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-zinc-400 leading-snug px-0.5">
+                    {movementMode === "historical"
+                      ? "Recalcula tu total invertido y ganancia/pérdida sin cambiar tu saldo actual."
+                      : "Suma/resta este monto a tu saldo actual y también al total invertido."}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-300 uppercase tracking-wider block mb-1">
+                      Monto ({investment.currency === "USD" ? "u$s" : "$"})
+                    </label>
+                    <FormattedNumberInput
+                      maxDecimals={2}
+                      value={addAmount}
+                      onValueChange={setAddAmount}
+                      placeholder="Ej: 150.000"
+                      className="w-full bg-black/50 border border-white/[0.14] rounded-xl px-3 py-2 text-sm text-white font-mono tabular-nums focus:outline-none focus:border-emerald-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-300 uppercase tracking-wider block mb-1">
+                      Fecha
+                    </label>
+                    <input
+                      type="date"
+                      value={movementDate}
+                      onChange={(e) => setMovementDate(e.target.value)}
+                      className="w-full bg-black/50 border border-white/[0.14] rounded-xl px-2.5 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-zinc-300 uppercase tracking-wider block mb-1">
+                    Nota (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={movementNote}
+                    onChange={(e) => setMovementNote(e.target.value)}
+                    placeholder="Ej: Aporte inicial, Sueldo abril..."
+                    className="w-full bg-black/50 border border-white/[0.14] rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-400"
+                  />
+                </div>
+
+                {previewAddedUnits !== null && (
+                  <p className="text-[11px] text-emerald-200/90 leading-snug">
+                    Se {movementType === "DEPOSIT" ? "sumarán" : "restarán"}{" "}
+                    <strong className="font-mono text-white">
+                      {movementType === "DEPOSIT" ? "+" : "-"}
+                      {previewAddedUnits.toLocaleString("es-AR", { maximumFractionDigits: 4 })}
+                    </strong>{" "}
+                    {investment.assetType === "FCI" ? "cuotapartes" : "unidades"} al valor actual.
+                  </p>
+                )}
+
+                {addError && (
+                  <p className="text-[11px] text-rose-300 font-medium">{addError}</p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isSubmittingAdd}
+                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{isSubmittingAdd ? "Guardando..." : "Guardar movimiento"}</span>
+                </button>
+              </form>
+            )}
+
+            {/* Resumen del historial si hay movimientos */}
+            {movements.length > 0 && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/35 border border-white/[0.06] text-[11px]">
+                <span className="text-zinc-400">
+                  Total puesto neto:
+                </span>
+                <span className="font-mono font-extrabold text-white tabular-nums">
+                  {currencySymbol}
+                  {Math.round(netInvestedFromHistory).toLocaleString("es-AR")}
+                </span>
+              </div>
+            )}
+
+            {/* Lista cronológica de ingresos/retiros */}
+            {isLoadingMovements ? (
+              <p className="text-[11px] text-zinc-500 text-center py-2">
+                Cargando movimientos...
+              </p>
+            ) : movements.length === 0 ? (
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Todavía no cargaste ingresos en esta posición. Tocá{" "}
+                <strong className="text-emerald-300">+ Registrar</strong> para anotar cuánta plata pusiste en cada fecha y calcular tu ganancia real contra el valor actual.
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                {movements.map((mov) => {
+                  const isDep = mov.type === "DEPOSIT";
+                  const dateLabel = formatQuoteDate(mov.date) || "";
+                  return (
+                    <div
+                      key={mov.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-black/30 border border-white/[0.06]"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border ${
+                            isDep
+                              ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                              : "bg-rose-500/15 border-rose-500/30 text-rose-300"
+                          }`}
+                        >
+                          {isDep ? (
+                            <Plus className="w-3 h-3" />
+                          ) : (
+                            <Minus className="w-3 h-3" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold text-white truncate">
+                              {mov.note || (isDep ? "Aporte" : "Retiro")}
+                            </span>
+                            {mov.isHistorical && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.07] text-zinc-400 font-medium shrink-0">
+                                Histórico
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] text-zinc-400 font-mono block">
+                            {dateLabel}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`text-xs font-bold font-mono tabular-nums ${
+                            isDep ? "text-emerald-300" : "text-rose-300"
+                          }`}
+                        >
+                          {isDep ? "+" : "-"}
+                          {currencySymbol}
+                          {Math.round(mov.amount).toLocaleString("es-AR")}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMovement(mov.id)}
+                          disabled={deletingMovementId === mov.id}
+                          className="p-1 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition disabled:opacity-40 cursor-pointer"
+                          title="Eliminar movimiento y recalcular"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Footer */}

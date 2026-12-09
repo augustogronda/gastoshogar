@@ -1,7 +1,7 @@
 {
-  "version": "1.33.1",
-  "build": 2026120903,
-  "releasedAt": "2026-12-09T13:48:00Z",
-  "title": "Análisis refinado: Remanente por persona arriba, comparativa por categoría y gráficos táctiles",
-  "description": "Ubica el remanente por persona arriba en la tarjeta principal de Análisis (mobile y web), recupera la lista comparativa por categoría vs mes anterior conectada al gráfico Donut, quita la curva de ritmo diario y suma selector segmentado y soporte táctil en mobile."
+  "version": "1.34.0",
+  "build": 2026120904,
+  "releasedAt": "2026-12-09T14:43:00Z",
+  "title": "Historial de Aportes y Retiros dentro de cada inversión",
+  "description": "Permite registrar cada ingreso o retiro con fecha y nota dentro de cualquier posición activa (histórico o nuevo de hoy), recalculando automáticamente el total puesto y la ganancia o pérdida real contra el valor actual."
 }

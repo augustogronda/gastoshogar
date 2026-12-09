@@ -3427,11 +3427,56 @@ export async function refreshSharedInvestmentsAction(householdId: string) {
  * - Si está en cuotapartes/nominales, calcula las nuevas unidades al precio unitario indicado
  *   y recalcula automáticamente el precio promedio ponderado de compra (buyPrice).
  */
-export async function addFundsToInvestmentAction(params: {
+export interface InvestmentMovementItem {
+  id: string;
+  type: "DEPOSIT" | "WITHDRAWAL";
+  amount: number;
+  date: string;
+  note: string | null;
+  isHistorical: boolean;
+  unitsDelta: number | null;
+  unitPrice: number | null;
+}
+
+export async function getInvestmentMovementsAction(params: {
   scope: "personal" | "shared";
   investmentId: string;
-  amount: number; // Monto en la moneda de la inversión (o en ARS si es ARS)
-  unitPrice?: number | null; // Precio/VCP actual por unidad (requerido si quantity !== 1)
+}): Promise<InvestmentMovementItem[]> {
+  if (!params.investmentId) return [];
+  try {
+    const rows = await prisma.investmentMovement.findMany({
+      where:
+        params.scope === "shared"
+          ? { sharedInvestmentId: params.investmentId }
+          : { personalInvestmentId: params.investmentId },
+      orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+    });
+
+    return rows.map((r) => ({
+      id: r.id,
+      type: r.type === "WITHDRAWAL" ? "WITHDRAWAL" : "DEPOSIT",
+      amount: r.amount,
+      date: r.date.toISOString(),
+      note: r.note,
+      isHistorical: r.isHistorical,
+      unitsDelta: r.unitsDelta,
+      unitPrice: r.unitPrice,
+    }));
+  } catch (err) {
+    console.warn("[getInvestmentMovementsAction] No se pudo leer InvestmentMovement:", err);
+    return [];
+  }
+}
+
+export async function addInvestmentMovementAction(params: {
+  scope: "personal" | "shared";
+  investmentId: string;
+  type: "DEPOSIT" | "WITHDRAWAL";
+  amount: number;
+  date?: string;
+  note?: string | null;
+  mode: "new" | "historical";
+  unitPrice?: number | null;
 }) {
   const amount = Number(params.amount);
   if (!params.investmentId || isNaN(amount) || amount <= 0) {
@@ -3447,6 +3492,16 @@ export async function addFundsToInvestmentAction(params: {
     throw new Error("Inversión no encontrada.");
   }
 
+  const whereScope =
+    params.scope === "shared"
+      ? { sharedInvestmentId: inv.id }
+      : { personalInvestmentId: inv.id };
+
+  const existingMovements = await prisma.investmentMovement.findMany({
+    where: whereScope,
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+  });
+
   const isDirectBalance =
     (inv.assetType === "FCI" ||
       inv.assetType === "PLAZO_FIJO" ||
@@ -3454,44 +3509,96 @@ export async function addFundsToInvestmentAction(params: {
       inv.assetType === "OTRO") &&
     inv.quantity === 1;
 
+  const isDeposit = params.type !== "WITHDRAWAL";
+  const signedAmount = isDeposit ? amount : -amount;
+  const movementDate = params.date ? new Date(`${params.date}T12:00:00`) : new Date();
+  const safeDate = isNaN(movementDate.getTime()) ? new Date() : movementDate;
+
   let nextQuantity = inv.quantity;
-  let nextBuyPrice = inv.buyPrice;
   let nextManualPrice = inv.manualPrice;
+  let unitsDelta: number | null = null;
+  let effectiveUnitPrice: number | null = null;
 
-  if (isDirectBalance) {
-    const currentVal = inv.manualPrice ?? inv.buyPrice ?? 0;
-    const currentCost = inv.buyPrice ?? currentVal;
-    nextManualPrice = Number((currentVal + amount).toFixed(2));
-    nextBuyPrice = Number((currentCost + amount).toFixed(2));
-  } else {
-    const effectiveUnitPrice =
-      params.unitPrice && params.unitPrice > 0
-        ? params.unitPrice
-        : inv.manualPrice && inv.manualPrice > 0
-        ? inv.manualPrice
+  // Si es un movimiento NUEVO y todavía no hay historial, preservamos el capital previo registrado
+  if (params.mode === "new" && existingMovements.length === 0) {
+    const prevCost =
+      isDirectBalance
+        ? inv.buyPrice ?? inv.manualPrice ?? 0
         : inv.buyPrice && inv.buyPrice > 0
-        ? inv.buyPrice
+        ? inv.quantity * inv.buyPrice
         : 0;
-
-    if (effectiveUnitPrice <= 0) {
-      throw new Error("Se necesita un valor de cuotaparte / precio unitario válido para sumar el aporte.");
-    }
-
-    const addedUnits = amount / effectiveUnitPrice;
-    const prevQty = Math.max(0, inv.quantity);
-    nextQuantity = Number((prevQty + addedUnits).toFixed(6));
-
-    // Recalcular precio promedio ponderado de compra
-    const prevBuyPrice =
-      inv.buyPrice && inv.buyPrice > 0 ? inv.buyPrice : effectiveUnitPrice;
-    const totalCost = prevQty * prevBuyPrice + amount;
-    nextBuyPrice = nextQuantity > 0 ? Number((totalCost / nextQuantity).toFixed(6)) : effectiveUnitPrice;
-
-    // Si tenía precio manual guardado, actualizarlo al precio vigente del aporte
-    if (inv.manualPrice && inv.manualPrice > 0) {
-      nextManualPrice = Number(effectiveUnitPrice.toFixed(6));
+    if (prevCost > 0) {
+      await prisma.investmentMovement.create({
+        data: {
+          ...whereScope,
+          type: "DEPOSIT",
+          amount: Number(prevCost.toFixed(2)),
+          date: inv.createdAt,
+          note: "Capital inicial previo",
+          isHistorical: true,
+        },
+      });
     }
   }
+
+  if (params.mode === "new") {
+    if (isDirectBalance) {
+      const currentVal = inv.manualPrice ?? inv.buyPrice ?? 0;
+      nextManualPrice = Number(Math.max(0, currentVal + signedAmount).toFixed(2));
+    } else {
+      effectiveUnitPrice =
+        params.unitPrice && params.unitPrice > 0
+          ? params.unitPrice
+          : inv.manualPrice && inv.manualPrice > 0
+          ? inv.manualPrice
+          : inv.buyPrice && inv.buyPrice > 0
+          ? inv.buyPrice
+          : 0;
+
+      if (!effectiveUnitPrice || effectiveUnitPrice <= 0) {
+        throw new Error(
+          "Se necesita un valor de cuotaparte / precio unitario válido para registrar este movimiento."
+        );
+      }
+
+      unitsDelta = Number((signedAmount / effectiveUnitPrice).toFixed(6));
+      nextQuantity = Number(Math.max(0, inv.quantity + unitsDelta).toFixed(6));
+
+      if (inv.manualPrice && inv.manualPrice > 0) {
+        nextManualPrice = Number(effectiveUnitPrice.toFixed(6));
+      }
+    }
+  }
+
+  await prisma.investmentMovement.create({
+    data: {
+      ...whereScope,
+      type: isDeposit ? "DEPOSIT" : "WITHDRAWAL",
+      amount: Number(amount.toFixed(2)),
+      date: safeDate,
+      note: params.note?.trim() || null,
+      isHistorical: params.mode === "historical",
+      unitsDelta,
+      unitPrice: effectiveUnitPrice,
+    },
+  });
+
+  // Recalcular capital neto invertido a partir del historial completo
+  const allMovements = await prisma.investmentMovement.findMany({
+    where: whereScope,
+  });
+
+  const netInvested = allMovements.reduce(
+    (acc, m) => acc + (m.type === "WITHDRAWAL" ? -m.amount : m.amount),
+    0
+  );
+  const clampedNetInvested = Math.max(0, Number(netInvested.toFixed(2)));
+  const nextBuyPrice =
+    isDirectBalance
+      ? clampedNetInvested
+      : nextQuantity > 0
+      ? Number((clampedNetInvested / nextQuantity).toFixed(6))
+      : inv.buyPrice;
 
   if (params.scope === "shared") {
     await prisma.sharedInvestment.update({
@@ -3517,10 +3624,130 @@ export async function addFundsToInvestmentAction(params: {
   revalidatePath("/");
   return {
     success: true,
+    netInvested: clampedNetInvested,
     quantity: nextQuantity,
     buyPrice: nextBuyPrice,
     manualPrice: nextManualPrice,
   };
+}
+
+export async function deleteInvestmentMovementAction(params: {
+  scope: "personal" | "shared";
+  movementId: string;
+}) {
+  const movement = await prisma.investmentMovement.findUnique({
+    where: { id: params.movementId },
+  });
+  if (!movement) {
+    throw new Error("Movimiento no encontrado.");
+  }
+
+  const investmentId =
+    params.scope === "shared"
+      ? movement.sharedInvestmentId
+      : movement.personalInvestmentId;
+
+  if (!investmentId) {
+    throw new Error("Inversión asociada no encontrada.");
+  }
+
+  const inv =
+    params.scope === "shared"
+      ? await prisma.sharedInvestment.findUnique({ where: { id: investmentId } })
+      : await prisma.personalInvestment.findUnique({ where: { id: investmentId } });
+
+  if (!inv) {
+    throw new Error("Inversión no encontrada.");
+  }
+
+  await prisma.investmentMovement.delete({
+    where: { id: movement.id },
+  });
+
+  const isDirectBalance =
+    (inv.assetType === "FCI" ||
+      inv.assetType === "PLAZO_FIJO" ||
+      inv.assetType === "ON" ||
+      inv.assetType === "OTRO") &&
+    inv.quantity === 1;
+
+  let nextQuantity = inv.quantity;
+  let nextManualPrice = inv.manualPrice;
+
+  // Si no era histórico, revertimos su impacto en saldo/unidades actuales
+  if (!movement.isHistorical) {
+    const signedAmount = movement.type === "WITHDRAWAL" ? -movement.amount : movement.amount;
+    if (isDirectBalance) {
+      const currentVal = inv.manualPrice ?? inv.buyPrice ?? 0;
+      nextManualPrice = Number(Math.max(0, currentVal - signedAmount).toFixed(2));
+    } else if (movement.unitsDelta) {
+      nextQuantity = Number(Math.max(0, inv.quantity - movement.unitsDelta).toFixed(6));
+    }
+  }
+
+  const remaining = await prisma.investmentMovement.findMany({
+    where:
+      params.scope === "shared"
+        ? { sharedInvestmentId: investmentId }
+        : { personalInvestmentId: investmentId },
+  });
+
+  let nextBuyPrice: number | null = inv.buyPrice;
+  if (remaining.length > 0) {
+    const netInvested = remaining.reduce(
+      (acc, m) => acc + (m.type === "WITHDRAWAL" ? -m.amount : m.amount),
+      0
+    );
+    const clampedNet = Math.max(0, Number(netInvested.toFixed(2)));
+    nextBuyPrice = isDirectBalance
+      ? clampedNet
+      : nextQuantity > 0
+      ? Number((clampedNet / nextQuantity).toFixed(6))
+      : null;
+  } else {
+    nextBuyPrice = null;
+  }
+
+  if (params.scope === "shared") {
+    await prisma.sharedInvestment.update({
+      where: { id: inv.id },
+      data: {
+        quantity: nextQuantity,
+        buyPrice: nextBuyPrice,
+        manualPrice: nextManualPrice,
+      },
+    });
+  } else {
+    await prisma.personalInvestment.update({
+      where: { id: inv.id },
+      data: {
+        quantity: nextQuantity,
+        buyPrice: nextBuyPrice,
+        manualPrice: nextManualPrice,
+      },
+    });
+  }
+
+  invalidatePortfolioCache();
+  revalidatePath("/");
+  return { success: true };
+}
+
+export async function addFundsToInvestmentAction(params: {
+  scope: "personal" | "shared";
+  investmentId: string;
+  amount: number; // Monto en la moneda de la inversión (o en ARS si es ARS)
+  unitPrice?: number | null; // Precio/VCP actual por unidad (requerido si quantity !== 1)
+}) {
+  return addInvestmentMovementAction({
+    scope: params.scope,
+    investmentId: params.investmentId,
+    type: "DEPOSIT",
+    amount: params.amount,
+    mode: "new",
+    unitPrice: params.unitPrice,
+    note: "Aporte adicional",
+  });
 }
 
 /**

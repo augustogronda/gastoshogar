@@ -238,39 +238,60 @@ model PersonalRecurringExpense {
 }
 
 model PersonalInvestment {
-  id           String    @id @default(cuid())
+  id           String               @id @default(cuid())
   userId       String
-  user         User      @relation(fields: [userId], references: [id])
-  ticker       String    // e.g. "AAPL.BA", "SPY.BA", "AL30", "FCI-FIMA", "BTC-USD"
-  name         String    // e.g. "Apple Inc. (CEDEAR)"
-  assetType    String    // "CEDEAR", "ACCION", "BONO", "FCI", "CRYPTO", "OTRO"
-  quantity     Float     // Cantidad de títulos / nominales / cuotapartes
-  buyPrice     Float?    // Precio de compra promedio por unidad
-  currency     String    @default("ARS") // "ARS" o "USD"
-  manualPrice  Float?    // Precio manual si no cotiza en bolsa o para FCI
+  user         User                 @relation(fields: [userId], references: [id])
+  ticker       String               // e.g. "AAPL.BA", "SPY.BA", "AL30", "FCI-FIMA", "BTC-USD"
+  name         String               // e.g. "Apple Inc. (CEDEAR)"
+  assetType    String               // "CEDEAR", "ACCION", "BONO", "FCI", "CRYPTO", "OTRO"
+  quantity     Float                // Cantidad de títulos / nominales / cuotapartes
+  buyPrice     Float?               // Precio de compra promedio por unidad
+  currency     String               @default("ARS") // "ARS" o "USD"
+  manualPrice  Float?               // Precio manual si no cotiza en bolsa o para FCI
   notes        String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  movements    InvestmentMovement[]
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
 
   @@index([userId])
 }
 
 model SharedInvestment {
-  id           String    @id @default(cuid())
+  id           String               @id @default(cuid())
   householdId  String
-  household    Household @relation(fields: [householdId], references: [id])
-  ticker       String    // e.g. "AAPL.BA", "SPY.BA", "AL30", "FCI-FIMA", "BTC-USD"
-  name         String    // e.g. "Apple Inc. (CEDEAR)"
-  assetType    String    // "CEDEAR", "ACCION", "BONO", "FCI", "CRYPTO", "OTRO"
-  quantity     Float     // Cantidad de títulos / nominales / cuotapartes
-  buyPrice     Float?    // Precio de compra promedio por unidad
-  currency     String    @default("ARS") // "ARS" o "USD"
-  manualPrice  Float?    // Precio manual si no cotiza en bolsa o para FCI
+  household    Household            @relation(fields: [householdId], references: [id])
+  ticker       String               // e.g. "AAPL.BA", "SPY.BA", "AL30", "FCI-FIMA", "BTC-USD"
+  name         String               // e.g. "Apple Inc. (CEDEAR)"
+  assetType    String               // "CEDEAR", "ACCION", "BONO", "FCI", "CRYPTO", "OTRO"
+  quantity     Float                // Cantidad de títulos / nominales / cuotapartes
+  buyPrice     Float?               // Precio de compra promedio por unidad
+  currency     String               @default("ARS") // "ARS" o "USD"
+  manualPrice  Float?               // Precio manual si no cotiza en bolsa o para FCI
   notes        String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  movements    InvestmentMovement[]
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
 
   @@index([householdId])
+}
+
+model InvestmentMovement {
+  id                   String              @id @default(cuid())
+  type                 String              @default("DEPOSIT") // "DEPOSIT" | "WITHDRAWAL"
+  amount               Float               // Monto en la moneda de la inversión
+  date                 DateTime            @default(now())
+  note                 String?
+  isHistorical         Boolean             @default(false)     // true = ya estaba incluido en el saldo actual
+  unitsDelta           Float?              // Cuotapartes/unidades sumadas o restadas (si aplica)
+  unitPrice            Float?              // Precio unitario al momento del movimiento
+  personalInvestmentId String?
+  personalInvestment   PersonalInvestment? @relation(fields: [personalInvestmentId], references: [id], onDelete: Cascade)
+  sharedInvestmentId   String?
+  sharedInvestment     SharedInvestment?   @relation(fields: [sharedInvestmentId], references: [id], onDelete: Cascade)
+  createdAt            DateTime            @default(now())
+
+  @@index([personalInvestmentId])
+  @@index([sharedInvestmentId])
 }
 
 model PersonalCreditCard {
