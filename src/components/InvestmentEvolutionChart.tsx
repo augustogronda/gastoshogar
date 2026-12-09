@@ -368,7 +368,7 @@ export function InvestmentEvolutionChart({
 
       {/* HEADER: Selector de Bolsas / Filtro rápido horizontal */}
       <div className="flex items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+        <div className="flex sm:flex-wrap items-center gap-1.5 overflow-x-auto sm:overflow-visible no-scrollbar py-0.5">
           <button
             type="button"
             onClick={() => {

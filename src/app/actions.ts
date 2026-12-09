@@ -4660,6 +4660,160 @@ export async function getMonthlyComparisonAction(params: {
   };
 }
 
+export interface MonthlyTrendPoint {
+  year: number;
+  month: number;
+  shortLabel: string;
+  budget: number;
+  spent: number;
+  saved: number;
+  isCurrent: boolean;
+}
+
+export async function getMonthlyTrendAction(params: {
+  scope: "hogar" | "personal";
+  year: number;
+  month: number;
+  months?: number;
+}): Promise<MonthlyTrendPoint[]> {
+  const count = Math.min(12, Math.max(3, params.months ?? 6));
+  const targetMonths: Array<{ year: number; month: number; shortLabel: string }> = [];
+
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(params.year, params.month - 1 - i, 1);
+    const y = d.getFullYear();
+    const m = d.getMonth() + 1;
+    targetMonths.push({
+      year: y,
+      month: m,
+      shortLabel: SHORT_SPANISH_MONTHS[m - 1] || `M${m}`,
+    });
+  }
+
+  const cookieStore = await cookies();
+  const loggedUserId = cookieStore.get("auth_user_id")?.value;
+  if (!loggedUserId) {
+    return targetMonths.map((t, idx) => ({
+      ...t,
+      budget: 0,
+      spent: 0,
+      saved: 0,
+      isCurrent: idx === targetMonths.length - 1,
+    }));
+  }
+
+  if (params.scope === "hogar") {
+    const household = await ensureDefaultHousehold();
+    const periods = await prisma.monthlyPeriod.findMany({
+      where: {
+        householdId: household.id,
+        OR: targetMonths.map((t) => ({ year: t.year, month: t.month })),
+      },
+      include: {
+        incomes: {
+          select: {
+            targetPoolAmount: true,
+            carriedOverAmount: true,
+          },
+        },
+        expenses: {
+          select: {
+            amount: true,
+          },
+        },
+      },
+    });
+
+    const periodMap = new Map(periods.map((p) => [`${p.year}-${p.month}`, p]));
+
+    return targetMonths.map((t, idx) => {
+      const p = periodMap.get(`${t.year}-${t.month}`);
+      const budget = p
+        ? p.incomes.reduce(
+            (acc, inc) => acc + (inc.targetPoolAmount || 0) + (inc.carriedOverAmount || 0),
+            0
+          ) + (p.carriedOverBalance || 0)
+        : 0;
+      const spent = p
+        ? p.expenses.reduce((acc, exp) => acc + (exp.amount || 0), 0)
+        : 0;
+      return {
+        ...t,
+        budget: Math.round(budget),
+        spent: Math.round(spent),
+        saved: Math.round(Math.max(0, budget - spent)),
+        isCurrent: idx === targetMonths.length - 1,
+      };
+    });
+  }
+
+  // Personal scope
+  const [personalExpenses, personalIncomes, householdIncomes] = await Promise.all([
+    prisma.personalExpense.findMany({
+      where: {
+        userId: loggedUserId,
+        OR: targetMonths.map((t) => ({ year: t.year, month: t.month })),
+      },
+      select: { year: true, month: true, amount: true },
+    }),
+    prisma.personalIncome.findMany({
+      where: {
+        userId: loggedUserId,
+        OR: targetMonths.map((t) => ({ year: t.year, month: t.month })),
+      },
+      select: { year: true, month: true, extraAmount: true, carriedOverBalance: true },
+    }),
+    prisma.income.findMany({
+      where: {
+        userId: loggedUserId,
+        period: {
+          OR: targetMonths.map((t) => ({ year: t.year, month: t.month })),
+        },
+      },
+      select: {
+        amount: true,
+        targetPoolAmount: true,
+        period: { select: { year: true, month: true } },
+      },
+    }),
+  ]);
+
+  const expByKey = new Map<string, number>();
+  for (const e of personalExpenses) {
+    const key = `${e.year}-${e.month}`;
+    expByKey.set(key, (expByKey.get(key) || 0) + (e.amount || 0));
+  }
+
+  const pIncByKey = new Map(
+    personalIncomes.map((pi) => [`${pi.year}-${pi.month}`, pi])
+  );
+  const hIncByKey = new Map(
+    householdIncomes.map((hi) => [`${hi.period.year}-${hi.period.month}`, hi])
+  );
+
+  return targetMonths.map((t, idx) => {
+    const key = `${t.year}-${t.month}`;
+    const spent = expByKey.get(key) || 0;
+    const pInc = pIncByKey.get(key);
+    const hInc = hIncByKey.get(key);
+    const personalSalaryShare = hInc
+      ? Math.max(0, (hInc.amount || 0) - (hInc.targetPoolAmount || 0))
+      : 0;
+    const budget =
+      personalSalaryShare +
+      (pInc?.extraAmount || 0) +
+      (pInc?.carriedOverBalance || 0);
+
+    return {
+      ...t,
+      budget: Math.round(budget),
+      spent: Math.round(spent),
+      saved: Math.round(Math.max(0, budget - spent)),
+      isCurrent: idx === targetMonths.length - 1,
+    };
+  });
+}
+
 
 
 

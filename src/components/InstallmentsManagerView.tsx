@@ -415,7 +415,7 @@ export function InstallmentsManagerView({
   });
 
   return (
-    <div className="space-y-4 animate-fade-in pb-12">
+    <div className="space-y-4 lg:space-y-5 animate-fade-in pb-12">
       <ToastBanner toast={toast} />
       <ConfirmDialog
         isOpen={!!deleteTargetId}
@@ -784,7 +784,7 @@ export function InstallmentsManagerView({
                 Categoría
               </label>
               <div
-                className="flex gap-1.5 overflow-x-auto touch-pan-x overscroll-x-contain no-scrollbar py-1 -mx-1 px-1 scroll-smooth"
+                className="flex sm:flex-wrap gap-1.5 overflow-x-auto sm:overflow-visible touch-pan-x overscroll-x-contain no-scrollbar py-1 -mx-1 px-1 scroll-smooth"
                 style={{ WebkitOverflowScrolling: "touch" }}
               >
                 {categories.map((c) => (
@@ -824,8 +824,10 @@ export function InstallmentsManagerView({
         document.body
       )}
 
+      {/* Grid Multi-columna en Desktop: Izquierda (Cuotas del mes) + Derecha (Planes Activos y Archivados) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* 3. Cuotas que tocan pagar en este mes */}
-      <div className="super-card rounded-3xl p-3.5 sm:p-5 shadow-lg space-y-3">
+      <div className="lg:col-span-7 super-card rounded-3xl p-3.5 sm:p-5 shadow-lg space-y-3">
         <div className="flex items-center justify-between gap-2 px-0.5">
           <h3 className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider truncate">
             Cuotas de {monthName} {currentYear} ({applicableThisMonth.length})
@@ -837,7 +839,7 @@ export function InstallmentsManagerView({
 
         {/* Filtros visuales: Todas, Cuotas, Fijos */}
         {applicableThisMonth.length > 0 && (
-          <div className="flex items-center gap-1.5 pt-1 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 pt-1 flex-wrap">
             <button
               onClick={() => setActiveFilter("all")}
               className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition border ${
@@ -1035,6 +1037,8 @@ export function InstallmentsManagerView({
         )}
       </div>
 
+      {/* Columna Derecha Desktop: Planes Activos + Archivados */}
+      <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-6">
       {/* 4. Listado General de Planes Activos en Curso */}
       <div className="super-card rounded-3xl p-3.5 sm:p-5 shadow-lg space-y-3">
         <div className="flex items-center justify-between gap-2 px-0.5">
@@ -1216,6 +1220,8 @@ export function InstallmentsManagerView({
           )}
         </div>
       )}
+      </div>
+      </div>
     </div>
   );
 }

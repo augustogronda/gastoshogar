@@ -85,6 +85,12 @@ export function HogarExpenseRow({
   return (
     <div
       {...handlers}
+      onContextMenu={(e) => {
+        if (isSelectionMode || isPendingSync) return;
+        e.preventDefault();
+        triggerHaptic(12);
+        onLongPress(exp);
+      }}
       className={`super-card-subtle rounded-2xl p-3.5 flex items-center justify-between hover:bg-white/[0.05] active:scale-[0.99] transition-all duration-200 cursor-pointer group select-none ${
         deletingId === exp.id
           ? "opacity-0 -translate-x-6 scale-95 pointer-events-none"

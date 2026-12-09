@@ -762,8 +762,8 @@ export function PersonalInvestmentsView({
 
   return (
     <div className="space-y-3.5 animate-fade-in">
-      {/* SELECTOR DE BOLSAS DE DINERO (Pills estilo iOS) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+      {/* SELECTOR DE BOLSAS DE DINERO (Pills estilo iOS en mobile, wrap en desktop) */}
+      <div className="flex sm:flex-wrap items-center gap-1.5 overflow-x-auto sm:overflow-visible pb-1 scrollbar-none">
         <button
           type="button"
           onClick={() => {

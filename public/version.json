@@ -1,7 +1,7 @@
 {
-  "version": "1.32.3",
-  "build": 2026120901,
-  "releasedAt": "2026-12-09T13:05:00Z",
-  "title": "Mejor visualización de cards en sección Cuotas para teléfono",
-  "description": "Reorganiza las cards de cuotas del mes, planes activos, archivados y cuotas personales para que los títulos se lean completos en pantallas móviles sin cortarse."
+  "version": "1.33.0",
+  "build": 2026120902,
+  "releasedAt": "2026-12-09T13:32:00Z",
+  "title": "Rediseño Web Desktop y Nuevo Análisis con Gráficos Interactivos",
+  "description": "Aprovecha el ancho completo del monitor con Bento Grid en Análisis (Donut interactivo por categoría, curva de ritmo diario y evolución de últimos 6 meses), layout multi-columna en Cuotas y Personal, clic derecho nativo y eliminación de scroll horizontal en escritorio."
 }

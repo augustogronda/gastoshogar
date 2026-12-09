@@ -843,7 +843,7 @@ export function DesktopDashboard({
       {/* ========================================================= */}
       {/* ÁREA DE CONTENIDO PRINCIPAL DE ESCRITORIO PC (Multicolumna) */}
       {/* ========================================================= */}
-      <main className="flex-1 min-w-0 px-8 py-6 max-w-7xl mx-auto flex flex-col gap-6">
+      <main className="flex-1 min-w-0 px-6 xl:px-10 py-6 max-w-[1640px] w-full mx-auto flex flex-col gap-6">
         {/* Cabecera Superior de Escritorio: Breadcrumb & Estado */}
         <header className="flex items-center justify-between pb-4 border-b border-white/[0.08]">
           <div>
@@ -875,7 +875,7 @@ export function DesktopDashboard({
         {/* CONTENIDO SEGÚN MODO: PERSONAL vs HOGAR */}
         {spaceMode === "personal" ? (
           personalData && (
-            <div className="w-full max-w-6xl mx-auto">
+            <div className="w-full">
               <PersonalDashboardView
                 currentUser={currentUser}
                 currentYear={currentYear}
@@ -890,6 +890,7 @@ export function DesktopDashboard({
                 onSyncPersonalExpenses={handleSyncPersonalExpenses}
                 onRefresh={onRefresh}
                 onSelectMonth={onSelectMonth}
+                isDesktopLayout
               />
             </div>
           )
@@ -980,10 +981,10 @@ export function DesktopDashboard({
                   </div>
                 </div>
 
-                {/* Grid Principal de Escritorio: 2 Columnas (Lista de Gastos 62% + Salud Financiera 38%) */}
+                {/* Grid Principal de Escritorio: 2 Columnas (Lista de Gastos 67% + Salud Financiera 33%) */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                  {/* COLUMNA IZQUIERDA: Buscador, Filtros y Lista de Gastos (7 Cols) */}
-                  <div className="lg:col-span-7 space-y-4">
+                  {/* COLUMNA IZQUIERDA: Buscador, Filtros y Lista de Gastos (8 Cols) */}
+                  <div className="lg:col-span-8 space-y-4">
                     <div className="super-card rounded-3xl p-5 space-y-4">
                       {/* Cabecera de la Lista */}
                       <div className="flex items-center justify-between">
@@ -1131,12 +1132,12 @@ export function DesktopDashboard({
                             Pagó {users[1].name}
                           </button>
                         )}
-                        {hogarCategoriesWithCount.slice(0, 6).map((cat) => (
+                        {hogarCategoriesWithCount.map((cat) => (
                           <button
                             key={cat.id}
                             type="button"
                             onClick={() => setHogarFilter(hogarFilter === `CAT:${cat.id}` ? "ALL" : `CAT:${cat.id}`)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
                               hogarFilter === `CAT:${cat.id}`
                                 ? "bg-blue-600 text-white font-bold shadow-sm"
                                 : "bg-zinc-900 text-zinc-400 hover:text-white border border-white/[0.08]"
@@ -1279,8 +1280,8 @@ export function DesktopDashboard({
                     </div>
                   </div>
 
-                  {/* COLUMNA DERECHA: Salud Financiera, Aportes y Atajos (5 Cols) */}
-                  <div className="lg:col-span-5 space-y-4">
+                  {/* COLUMNA DERECHA: Salud Financiera, Aportes y Atajos (4 Cols) */}
+                  <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-6">
                     {/* Tarjeta de Integrantes: Augusto & Karen */}
                     <div className="super-card rounded-3xl p-5 space-y-4">
                       <div className="flex items-center justify-between">
@@ -1458,7 +1459,7 @@ export function DesktopDashboard({
 
             {/* TAB 2: ANÁLISIS MENSUAL */}
             {activeTab === "analisis" && (
-              <div className="w-full max-w-6xl mx-auto">
+              <div className="w-full">
                 <MonthlyAnalyticsView
                   monthName={monthLabel}
                   year={currentYear}
@@ -1486,7 +1487,7 @@ export function DesktopDashboard({
 
             {/* TAB 3: CUOTAS */}
             {activeTab === "cuotas" && (
-              <div className="w-full max-w-6xl mx-auto">
+              <div className="w-full">
                 <InstallmentsManagerView
                   periodId={period.id}
                   currentYear={currentYear}
@@ -1502,7 +1503,7 @@ export function DesktopDashboard({
 
             {/* TAB 4: INVERSIONES DEL HOGAR */}
             {activeTab === "fci" && (
-              <div className="w-full max-w-6xl mx-auto space-y-5 animate-fade-in">
+              <div className="w-full space-y-5 animate-fade-in">
                 {/* Resumen Global de Inversiones Compartidas */}
                 {(() => {
                   const fciBalanceArs = investmentFund?.currentValue || 0;

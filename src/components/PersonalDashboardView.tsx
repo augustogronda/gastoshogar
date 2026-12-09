@@ -59,7 +59,14 @@ import {
   PersonalSearchExpenseResult,
   getMonthlyComparisonAction,
   MonthlyComparisonResult,
+  getMonthlyTrendAction,
+  MonthlyTrendPoint,
 } from "@/app/actions";
+import {
+  CategoryDonutChart,
+  SpendingPaceChart,
+  MonthlyTrendBarChart,
+} from "./analytics/AnalyticsCharts";
 import {
   computeBudgetPaceMetric,
   computeDeltaPct,
@@ -154,6 +161,7 @@ interface PersonalDashboardViewProps {
   onSyncPersonalExpenses?: (expenses: PersonalExpenseItem[]) => void;
   onRefresh?: () => Promise<void> | void;
   onSelectMonth?: (year: number, month: number) => void;
+  isDesktopLayout?: boolean;
 }
 
 const SHORT_MONTHS = [
@@ -248,6 +256,12 @@ function PersonalExpenseRow({
   return (
     <div
       {...handlers}
+      onContextMenu={(e) => {
+        if (isSelectionMode || isPendingSync) return;
+        e.preventDefault();
+        triggerHaptic(12);
+        onLongPress(exp);
+      }}
       style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none" }}
       className={`rounded-2xl p-3.5 transition-all duration-200 cursor-pointer group select-none ${
         deletingId === exp.id
@@ -426,6 +440,7 @@ export function PersonalDashboardView({
   onSyncPersonalExpenses,
   onRefresh,
   onSelectMonth,
+  isDesktopLayout = false,
 }: PersonalDashboardViewProps) {
   const personalTab = activeTab;
   const router = useRouter();
@@ -441,6 +456,8 @@ export function PersonalDashboardView({
   const [isLoadingMorePersonalAllMonths, setIsLoadingMorePersonalAllMonths] = useState(false);
   const personalSearchRequestIdRef = React.useRef(0);
   const [personalComparison, setPersonalComparison] = useState<MonthlyComparisonResult | null>(null);
+  const [personalTrendData, setPersonalTrendData] = useState<MonthlyTrendPoint[]>([]);
+  const [selectedPersonalCategory, setSelectedPersonalCategory] = useState<string | null>(null);
   const [onlyPendingReview, setOnlyPendingReview] = useState(false);
   const [isBatchConfirming, setIsBatchConfirming] = useState(false);
   const [isIncomeModalOpen, setIsIncomeModalOpen] = useState(false);
@@ -851,20 +868,34 @@ export function PersonalDashboardView({
     return Object.values(categoryTotals).sort((a, b) => b.amount - a.amount);
   }, [localExpenses]);
 
-  // Cargar comparativa del mes anterior cuando se abre Análisis Personal
+  // Cargar comparativa del mes anterior y tendencia 6 meses cuando se abre Análisis Personal
+  useEffect(() => {
+    setSelectedPersonalCategory(null);
+  }, [currentYear, currentMonth]);
+
   useEffect(() => {
     if (personalTab !== "analisis") return;
     let active = true;
-    getMonthlyComparisonAction({
-      scope: "personal",
-      year: currentYear,
-      month: currentMonth,
-    })
-      .then((res) => {
-        if (active) setPersonalComparison(res);
+    Promise.all([
+      getMonthlyComparisonAction({
+        scope: "personal",
+        year: currentYear,
+        month: currentMonth,
+      }),
+      getMonthlyTrendAction({
+        scope: "personal",
+        year: currentYear,
+        month: currentMonth,
+        months: 6,
+      }),
+    ])
+      .then(([compRes, trendRes]) => {
+        if (!active) return;
+        setPersonalComparison(compRes);
+        setPersonalTrendData(trendRes);
       })
       .catch((err) => {
-        console.warn("Error cargando comparativa mensual personal:", err);
+        console.warn("Error cargando analítica mensual personal:", err);
       });
     return () => {
       active = false;
@@ -877,7 +908,7 @@ export function PersonalDashboardView({
   );
 
   const personalTopExpenses = useMemo(
-    () => [...localExpenses].sort((a, b) => b.amount - a.amount).slice(0, 3),
+    () => [...localExpenses].sort((a, b) => b.amount - a.amount).slice(0, 5),
     [localExpenses]
   );
 
@@ -1154,7 +1185,9 @@ export function PersonalDashboardView({
 
       {/* PESTAÑA 1: GASTOS PERSONALES */}
       {personalTab === "gastos" && (
-        <div className="space-y-4">
+        <div className={isDesktopLayout ? "grid grid-cols-1 lg:grid-cols-12 gap-6 items-start" : "space-y-4"}>
+          {/* En Desktop: Resumen y Consejero en columna derecha sticky (4 cols); en Mobile arriba */}
+          <div className={isDesktopLayout ? "lg:col-span-4 lg:order-2 space-y-4 lg:sticky lg:top-6" : "space-y-4"}>
           {/* Tarjeta Principal Personal Unificada (Apple Card Summary Style) */}
           <section className="super-card rounded-3xl p-5 relative overflow-hidden">
             <div className="flex items-center justify-between mb-3.5">
@@ -1235,9 +1268,10 @@ export function PersonalDashboardView({
               onNavigateToCards={() => onTabChange?.("tarjetas")}
             />
           )}
+          </div>
 
-          {/* Lista de Gastos Personales con Buscador estilo iOS y Filtro por Categoría */}
-          <section className="space-y-2.5">
+          {/* Lista de Gastos Personales con Buscador y Filtro por Categoría */}
+          <section className={isDesktopLayout ? "lg:col-span-8 lg:order-1 super-card rounded-3xl p-5 space-y-3" : "space-y-2.5"}>
             <div className="flex items-center justify-between px-1">
               <div className="flex items-center gap-2">
                 <h2 className="text-[15px] font-semibold text-white tracking-[-0.015em]">
@@ -1336,7 +1370,7 @@ export function PersonalDashboardView({
 
               {localExpenses.length > 0 && (sortedCategories.length > 1 || pendingReviewCount > 0) && (
                   <div
-                    className="flex items-center gap-1.5 overflow-x-auto touch-pan-x overscroll-x-contain no-scrollbar py-1 -mx-1 px-1 scroll-smooth"
+                    className="flex sm:flex-wrap items-center gap-1.5 overflow-x-auto sm:overflow-visible touch-pan-x overscroll-x-contain no-scrollbar py-1 -mx-1 px-1 scroll-smooth"
                     style={{ WebkitOverflowScrolling: "touch" }}
                   >
                     <button
@@ -1648,21 +1682,66 @@ export function PersonalDashboardView({
         </div>
       )}
 
-      {/* PESTAÑA 2: ANÁLISIS PERSONAL */}
-      {personalTab === "analisis" && (
-        <div className="space-y-4">
-          <div className="super-card rounded-3xl p-5 shadow-xl">
-            <div className="flex items-center justify-between mb-3">
+      {/* PESTAÑA 2: ANÁLISIS PERSONAL (Bento Grid Desktop + Gráficos Interactivos) */}
+      {personalTab === "analisis" && (() => {
+        const donutCategories = sortedCategories.map((cat) => {
+          const prevCatAmount = personalComparison?.prevByCategory[cat.name] ?? 0;
+          const deltaPct = personalComparison ? computeDeltaPct(cat.amount, prevCatAmount) : null;
+          return { ...cat, deltaPct };
+        });
+        const selectedCatExpenses = selectedPersonalCategory
+          ? localExpenses
+              .filter((e) => (e.category?.name || "Varios") === selectedPersonalCategory)
+              .sort((a, b) => b.amount - a.amount)
+          : [];
+
+        return (
+        <div className="space-y-5">
+          {/* 1. Cabecera + 4 KPIs ejecutivos */}
+          <div className="super-card rounded-3xl p-5 shadow-xl space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
                 <PieChart className="w-4 h-4 text-purple-400" />
                 Diagnóstico Personal • {monthName} {currentYear}
               </span>
-              <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-white/[0.08] text-white font-bold border border-white/[0.12] tabular-nums">
-                {localExpenses.length} gastos
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-white/[0.08] text-white font-bold border border-white/[0.12] tabular-nums">
+                  {localExpenses.length} gastos
+                </span>
+                <div className="hidden lg:flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsIncomeModalOpen(true)}
+                    className="py-1.5 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] text-xs font-semibold text-zinc-200 flex items-center gap-1.5 transition border border-white/[0.08] cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>Ingreso/Bono</span>
+                  </button>
+                  {isClosed ? (
+                    <button
+                      type="button"
+                      onClick={handleReopenPersonalMonth}
+                      disabled={isProcessing}
+                      className="py-1.5 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-xs font-semibold text-amber-300 flex items-center gap-1.5 transition border border-amber-500/30 cursor-pointer"
+                    >
+                      <Unlock className="w-3.5 h-3.5" />
+                      <span>Reabrir Mes</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setIsCloseModalOpen(true)}
+                      className="py-1.5 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] text-xs font-semibold text-zinc-200 flex items-center gap-1.5 transition border border-white/[0.08] cursor-pointer"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-zinc-400" />
+                      <span>Cerrar Mes</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 mb-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-3.5 shadow-sm">
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[11px] font-medium text-zinc-300 block">Total Gastado</span>
@@ -1685,7 +1764,7 @@ export function PersonalDashboardView({
                       </span>
                     )}
                 </div>
-                <span className="text-xl font-bold text-white mt-1 block font-mono tabular-nums">
+                <span className="text-xl lg:text-2xl font-bold text-white mt-1 block font-mono tabular-nums">
                   ${Math.round(totalPersonalExpenses).toLocaleString("es-AR")}
                 </span>
                 <span className="text-[10px] text-zinc-400 font-medium block mt-0.5 tabular-nums">
@@ -1700,7 +1779,7 @@ export function PersonalDashboardView({
                       Disponible por día
                     </span>
                     <span
-                      className={`text-xl font-bold mt-1 block font-mono tabular-nums ${
+                      className={`text-xl lg:text-2xl font-bold mt-1 block font-mono tabular-nums ${
                         personalPaceMetric.isOverBudget ? "text-rose-400" : "text-emerald-400"
                       }`}
                     >
@@ -1720,7 +1799,7 @@ export function PersonalDashboardView({
                       Tasa de Ahorro
                     </span>
                     <span
-                      className={`text-xl font-bold mt-1 block font-mono tabular-nums ${
+                      className={`text-xl lg:text-2xl font-bold mt-1 block font-mono tabular-nums ${
                         personalPaceMetric.savingsPct >= 0 ? "text-emerald-400" : "text-rose-400"
                       }`}
                     >
@@ -1733,6 +1812,34 @@ export function PersonalDashboardView({
                     </span>
                   </>
                 )}
+              </div>
+
+              <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-3.5 shadow-sm">
+                <span className="text-[11px] font-medium text-zinc-300 block">
+                  Fijos y Cuotas
+                </span>
+                <span className="text-xl lg:text-2xl font-bold text-indigo-300 mt-1 block font-mono tabular-nums">
+                  {personalStructureSplit.committedPct}%
+                </span>
+                <span className="text-[10px] text-zinc-400 font-medium block mt-0.5 font-mono tabular-nums">
+                  ${Math.round(personalStructureSplit.committedAmount).toLocaleString("es-AR")} · {personalStructureSplit.variablePct}% var.
+                </span>
+              </div>
+
+              <div className="bg-indigo-950/25 border border-indigo-500/25 rounded-2xl p-3.5 shadow-sm">
+                <span className="text-[11px] font-medium text-indigo-300 block">
+                  Remanente Libre
+                </span>
+                <span
+                  className={`text-xl lg:text-2xl font-bold mt-1 block font-mono tabular-nums ${
+                    remainingPersonalPool < 0 ? "text-rose-400" : "text-white"
+                  }`}
+                >
+                  ${Math.round(remainingPersonalPool).toLocaleString("es-AR")}
+                </span>
+                <span className="text-[10px] text-zinc-400 font-medium block mt-0.5 font-mono tabular-nums">
+                  de ${Math.round(totalPersonalAvailable).toLocaleString("es-AR")} disp.
+                </span>
               </div>
             </div>
 
@@ -1758,8 +1865,8 @@ export function PersonalDashboardView({
               </div>
             </div>
 
-            {/* Acciones del Período Personal (en Análisis) */}
-            <div className="grid grid-cols-2 gap-2 mt-3.5 pt-3.5 border-t border-white/[0.06]">
+            {/* Acciones solo en Mobile */}
+            <div className="grid grid-cols-2 gap-2 pt-3 border-t border-white/[0.06] lg:hidden">
               <button
                 type="button"
                 onClick={() => setIsIncomeModalOpen(true)}
@@ -1792,78 +1899,139 @@ export function PersonalDashboardView({
             </div>
           </div>
 
-          {/* Fijos y Esenciales vs. Variables (Personal) */}
-          {localExpenses.length > 0 && (
-            <div className="super-card rounded-3xl p-5">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                  Fijos y Esenciales vs. Variables
-                </h3>
-                <span className="text-[10px] text-zinc-400 font-medium">
-                  Estructura del mes
-                </span>
-              </div>
-
-              <div className="w-full h-2.5 rounded-full overflow-hidden bg-zinc-800/90 border border-white/[0.08] flex mb-3.5">
-                {personalStructureSplit.committedPct > 0 && (
-                  <div
-                    className="h-full bg-indigo-500 transition-all duration-300"
-                    style={{ width: `${personalStructureSplit.committedPct}%` }}
-                  />
-                )}
-                {personalStructureSplit.variablePct > 0 && (
-                  <div
-                    className="h-full bg-amber-400 transition-all duration-300"
-                    style={{ width: `${personalStructureSplit.variablePct}%` }}
-                  />
+          {/* 2. FILA PRINCIPAL DE GRÁFICOS (Donut 7 cols + Ritmo Diario 5 cols) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            <div className="lg:col-span-7 super-card rounded-3xl p-5 flex flex-col justify-between space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <PieChart className="w-3.5 h-3.5 text-purple-400" />
+                    Distribución por Categoría
+                  </h3>
+                  <p className="text-[11px] text-zinc-500 mt-0.5 hidden sm:block">
+                    Pasá el mouse o hacé clic en una categoría para ver sus gastos
+                  </p>
+                </div>
+                {personalComparison && personalComparison.prevTotalSpent > 0 && (
+                  <span className="text-[10px] text-zinc-400 font-medium px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08]">
+                    vs. {personalComparison.prevMonthShortLabel}
+                  </span>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-indigo-950/25 border border-indigo-500/25 rounded-2xl p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-indigo-300 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-indigo-400" />
-                      Fijos y Esenciales
-                    </span>
-                    <span className="text-[11px] font-bold text-indigo-200 tabular-nums">
-                      {personalStructureSplit.committedPct}%
-                    </span>
-                  </div>
-                  <span className="text-base font-bold text-white block mt-1 font-mono tabular-nums">
-                    ${Math.round(personalStructureSplit.committedAmount).toLocaleString("es-AR")}
-                  </span>
-                  <span className="text-[10px] text-zinc-400 block mt-0.5">
-                    {personalStructureSplit.committedCount} · cuotas, recurrentes, servicios
-                  </span>
-                </div>
+              <CategoryDonutChart
+                categories={donutCategories}
+                totalSpent={totalPersonalExpenses}
+                selectedCategory={selectedPersonalCategory}
+                onSelectCategory={setSelectedPersonalCategory}
+                prevMonthShortLabel={personalComparison?.prevMonthShortLabel}
+              />
 
-                <div className="bg-amber-950/20 border border-amber-500/25 rounded-2xl p-3">
+              {selectedPersonalCategory && selectedCatExpenses.length > 0 && (
+                <div className="pt-3 border-t border-white/[0.08] space-y-2 animate-fade-in">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-amber-400" />
-                      Variables
+                    <span className="text-[11px] font-bold text-purple-300 uppercase tracking-wider">
+                      Gastos en {selectedPersonalCategory} ({selectedCatExpenses.length})
                     </span>
-                    <span className="text-[11px] font-bold text-amber-200 tabular-nums">
-                      {personalStructureSplit.variablePct}%
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPersonalCategory(null)}
+                      className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  <span className="text-base font-bold text-white block mt-1 font-mono tabular-nums">
-                    ${Math.round(personalStructureSplit.variableAmount).toLocaleString("es-AR")}
-                  </span>
-                  <span className="text-[10px] text-zinc-400 block mt-0.5">
-                    {personalStructureSplit.variableCount} · compras del día a día
-                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
+                    {selectedCatExpenses.map((exp) => (
+                      <div
+                        key={exp.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06] text-xs"
+                      >
+                        <span className="font-semibold text-white truncate">{exp.title}</span>
+                        <span className="font-mono font-bold text-white tabular-nums shrink-0">
+                          ${Math.round(exp.amount).toLocaleString("es-AR")}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
-          )}
 
-          {/* Mayores Gastos Personales (Top 3) */}
-          {personalTopExpenses.length > 0 && (
-            <div className="super-card rounded-3xl p-5">
-              <div className="flex items-center justify-between mb-3.5">
+            <div className="lg:col-span-5 super-card rounded-3xl p-5 flex flex-col justify-between space-y-3">
+              <div>
+                <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <TrendingUp className="w-3.5 h-3.5 text-purple-400" />
+                  Ritmo de Gasto Diario
+                </h3>
+                <p className="text-[11px] text-zinc-500 mt-0.5">
+                  Curva acumulada vs tu presupuesto personal
+                </p>
+              </div>
+
+              <SpendingPaceChart
+                expenses={localExpenses}
+                year={currentYear}
+                month={currentMonth}
+                totalBudget={totalPersonalAvailable}
+                accent="purple"
+              />
+
+              {localExpenses.length > 0 && (
+                <div className="pt-3 border-t border-white/[0.06] space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-zinc-300 flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                      Fijos vs. Variables
+                    </span>
+                    <span className="text-zinc-400 font-mono tabular-nums">
+                      {personalStructureSplit.committedPct}% / {personalStructureSplit.variablePct}%
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full overflow-hidden bg-zinc-800/90 border border-white/[0.08] flex">
+                    {personalStructureSplit.committedPct > 0 && (
+                      <div
+                        className="h-full bg-indigo-500 transition-all duration-300"
+                        style={{ width: `${personalStructureSplit.committedPct}%` }}
+                      />
+                    )}
+                    {personalStructureSplit.variablePct > 0 && (
+                      <div
+                        className="h-full bg-amber-400 transition-all duration-300"
+                        style={{ width: `${personalStructureSplit.variablePct}%` }}
+                      />
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono tabular-nums">
+                    <span className="text-indigo-300">
+                      Fijos: ${Math.round(personalStructureSplit.committedAmount).toLocaleString("es-AR")} ({personalStructureSplit.committedCount})
+                    </span>
+                    <span className="text-amber-300">
+                      Var.: ${Math.round(personalStructureSplit.variableAmount).toLocaleString("es-AR")} ({personalStructureSplit.variableCount})
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 3. FILA INFERIOR BENTO (Evolución 6 meses + Top 5 Gastos Personales) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-7 super-card rounded-3xl p-5 space-y-3">
+              <div>
+                <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <BarChart3 className="w-3.5 h-3.5 text-purple-400" />
+                  Evolución Personal (Últimos 6 Meses)
+                </h3>
+                <p className="text-[11px] text-zinc-500 mt-0.5">
+                  Presupuesto disponible vs. gasto mensual
+                </p>
+              </div>
+              <MonthlyTrendBarChart data={personalTrendData} accent="purple" />
+            </div>
+
+            <div className="lg:col-span-5 super-card rounded-3xl p-5 space-y-3">
+              <div className="flex items-center justify-between">
                 <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
                   <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
                   Mayores Gastos del Mes
@@ -1873,119 +2041,55 @@ export function PersonalDashboardView({
                 </span>
               </div>
 
-              <div className="space-y-2">
-                {personalTopExpenses.map((exp, idx) => {
-                  const pct =
-                    totalPersonalExpenses > 0
-                      ? Math.round((exp.amount / totalPersonalExpenses) * 100)
-                      : 0;
-                  const catName = exp.category?.name || "Varios";
-                  return (
-                    <div
-                      key={exp.id}
-                      className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.06]"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-5 h-5 rounded-full bg-white/[0.07] text-[10px] font-bold text-zinc-300 flex items-center justify-center shrink-0 tabular-nums">
-                          {idx + 1}
-                        </span>
-                        <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0">
-                          <CategoryIcon name={catName} className="w-3.5 h-3.5" />
-                        </div>
-                        <div className="min-w-0">
-                          <span className="text-xs font-semibold text-white block truncate">
-                            {exp.title}
+              {personalTopExpenses.length === 0 ? (
+                <p className="text-xs text-zinc-400 italic py-2">Sin gastos personales registrados.</p>
+              ) : (
+                <div className="space-y-2">
+                  {personalTopExpenses.map((exp, idx) => {
+                    const pct =
+                      totalPersonalExpenses > 0
+                        ? Math.round((exp.amount / totalPersonalExpenses) * 100)
+                        : 0;
+                    const catName = exp.category?.name || "Varios";
+                    return (
+                      <div
+                        key={exp.id}
+                        className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-white/[0.03] border border-white/[0.06]"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-5 h-5 rounded-full bg-white/[0.07] text-[10px] font-bold text-zinc-300 flex items-center justify-center shrink-0 tabular-nums">
+                            {idx + 1}
                           </span>
-                          <span className="text-[10px] text-zinc-400 block truncate">
-                            {catName}
+                          <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0">
+                            <CategoryIcon name={catName} className="w-3.5 h-3.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <span className="text-xs font-semibold text-white block truncate">
+                              {exp.title}
+                            </span>
+                            <span className="text-[10px] text-zinc-400 block truncate">
+                              {catName}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="text-xs font-bold text-white font-mono tabular-nums block">
+                            ${Math.round(exp.amount).toLocaleString("es-AR")}
+                          </span>
+                          <span className="text-[10px] text-zinc-400 tabular-nums">
+                            {pct}% del mes
                           </span>
                         </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <span className="text-xs font-bold text-white font-mono tabular-nums block">
-                          ${Math.round(exp.amount).toLocaleString("es-AR")}
-                        </span>
-                        <span className="text-[10px] text-zinc-400 tabular-nums">
-                          {pct}% del mes
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Categorías Personales */}
-          <div className="super-card rounded-3xl p-5">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
-                Gastos por Categoría
-              </h3>
-              {personalComparison && personalComparison.prevTotalSpent > 0 && (
-                <span className="text-[10px] text-zinc-400 font-medium">
-                  vs. {personalComparison.prevMonthShortLabel}
-                </span>
+                    );
+                  })}
+                </div>
               )}
             </div>
-
-            {sortedCategories.length === 0 ? (
-              <p className="text-xs text-zinc-400 italic py-2">Sin gastos personales registrados.</p>
-            ) : (
-              <div className="space-y-3.5">
-                {sortedCategories.map((cat) => {
-                  const pct = totalPersonalExpenses > 0 ? (cat.amount / totalPersonalExpenses) * 100 : 0;
-                  const prevCatAmount = personalComparison?.prevByCategory[cat.name] ?? 0;
-                  const catDelta = personalComparison
-                    ? computeDeltaPct(cat.amount, prevCatAmount)
-                    : null;
-                  return (
-                    <div key={cat.name} className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0">
-                            <CategoryIcon name={cat.name} className="w-3.5 h-3.5" />
-                          </div>
-                          <span className="font-semibold text-white truncate">{cat.name}</span>
-                          <span className="text-zinc-400 text-[10px] shrink-0">({cat.count})</span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          {catDelta !== null && (
-                            <span
-                              className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
-                                catDelta === 0
-                                  ? "bg-white/[0.06] text-zinc-400"
-                                  : catDelta > 0
-                                  ? "bg-rose-500/15 text-rose-300 border border-rose-500/25"
-                                  : "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
-                              }`}
-                            >
-                              {catDelta === 0 ? "=" : `${catDelta > 0 ? "↑" : "↓"} ${Math.abs(catDelta)}%`}
-                            </span>
-                          )}
-                          <span className="font-bold text-white font-mono tabular-nums">
-                            ${Math.round(cat.amount).toLocaleString("es-AR")}
-                          </span>
-                          <span className="text-zinc-300 font-bold tabular-nums w-8 text-right">
-                            {Math.round(pct)}%
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="w-full bg-zinc-800/80 h-2 rounded-full overflow-hidden p-0.5 border border-white/[0.08]">
-                        <div
-                          className="h-full bg-purple-500 rounded-full transition-all duration-300"
-                          style={{ width: `${Math.min(100, pct)}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* PESTAÑA 3: CUOTAS & RECURRENTES PERSONALES */}
       {personalTab === "cuotas" && (
@@ -2015,7 +2119,7 @@ export function PersonalDashboardView({
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {recurringExpenses.map((rec) => (
                 <div
                   key={rec.id}
@@ -2125,8 +2229,8 @@ export function PersonalDashboardView({
       )}
       </div>
 
-      {/* Botón de Acción Rápida Flotante (+) en Personal (fuera del contenedor animado para mantener position: fixed real) */}
-      {(personalTab === "gastos" || personalTab === "analisis" || personalTab === "cuotas") && (
+      {/* Botón de Acción Rápida Flotante (+) en Personal (solo en Mobile/iPad, en Desktop está en el Sidebar) */}
+      {!isDesktopLayout && (personalTab === "gastos" || personalTab === "analisis" || personalTab === "cuotas") && (
         <div
           className="fixed left-0 right-0 z-40 pointer-events-none"
           style={{ bottom: "calc(68px + max(8px, env(safe-area-inset-bottom, 0px)))" }}

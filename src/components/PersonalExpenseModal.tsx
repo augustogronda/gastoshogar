@@ -316,7 +316,7 @@ export function PersonalExpenseModal({
               onTouchStart={(e) => e.stopPropagation()}
               onTouchMove={(e) => e.stopPropagation()}
               onTouchEnd={(e) => e.stopPropagation()}
-              className="flex gap-2 overflow-x-auto touch-pan-x overscroll-x-contain no-scrollbar py-1.5 -mx-1 px-1 scroll-smooth"
+              className="flex sm:flex-wrap gap-2 overflow-x-auto sm:overflow-visible touch-pan-x overscroll-x-contain no-scrollbar py-1.5 -mx-1 px-1 scroll-smooth"
               style={{ WebkitOverflowScrolling: "touch" }}
             >
               {/* Botón rápido "+ Nueva" al frente */}
