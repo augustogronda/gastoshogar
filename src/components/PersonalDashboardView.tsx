@@ -1990,8 +1990,8 @@ export function PersonalDashboardView({
       {/* PESTAÑA 3: CUOTAS & RECURRENTES PERSONALES */}
       {personalTab === "cuotas" && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between px-1">
-            <div>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="min-w-0">
               <h2 className="text-xs font-bold text-white">Tarjetas & Fijos Personales</h2>
               <p className="text-[10px] text-zinc-400">
                 Asocialas a una tarjeta para que se incluyan al abrir un nuevo resumen
@@ -1999,7 +1999,7 @@ export function PersonalDashboardView({
             </div>
             <button
               onClick={() => setIsRecurringModalOpen(true)}
-              className="px-3 py-1.5 rounded-full bg-purple-600 hover:bg-purple-500 text-xs font-semibold text-white shadow-md active:scale-95 transition flex items-center gap-1"
+              className="px-3 py-1.5 rounded-full bg-purple-600 hover:bg-purple-500 text-xs font-semibold text-white shadow-md active:scale-95 transition flex items-center gap-1 shrink-0 whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Nueva Cuota</span>
@@ -2019,75 +2019,79 @@ export function PersonalDashboardView({
               {recurringExpenses.map((rec) => (
                 <div
                   key={rec.id}
-                  className="super-card-subtle rounded-2xl p-3.5 flex items-center justify-between border border-white/[0.08]"
+                  className="super-card-subtle rounded-2xl p-3.5 border border-white/[0.08] space-y-2.5"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-purple-500/20 border border-purple-500/30 flex items-center justify-center text-purple-300 shrink-0">
+                  {/* Fila superior: Ícono + Título completo + Monto */}
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-purple-500/20 border border-purple-500/30 flex items-center justify-center text-purple-300 shrink-0 mt-0.5">
                       <CreditCard className="w-4 h-4" />
                     </div>
-                    <div>
-                      <span className="text-sm font-semibold text-white block">
+                    <div className="min-w-0 flex-1 flex items-start justify-between gap-2.5">
+                      <span className="text-[15px] sm:text-sm font-semibold text-white leading-snug line-clamp-2 break-words">
                         {rec.title}
                       </span>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-xs text-zinc-400 font-medium">
-                        {rec.totalInstallments ? (
-                          <span className="font-mono text-purple-300 font-bold">
-                            Cuota {rec.installmentNumber}/{rec.totalInstallments}
-                          </span>
-                        ) : (
-                          <span className="text-zinc-400">Mensual fijo</span>
-                        )}
-                        <span>•</span>
-                        <span className="font-mono tabular-nums font-bold text-white">
-                          ${Math.round(rec.installmentAmount).toLocaleString("es-AR")}
-                        </span>
-                        {rec.creditCard && (
-                          <span className="px-2 py-0.5 rounded-full bg-pink-500/20 text-pink-200 border border-pink-500/30 text-[10px] font-bold">
-                            💳 {rec.creditCard.bank} {rec.creditCard.brand}
-                          </span>
-                        )}
-                      </div>
+                      <span className="text-[15px] sm:text-sm font-extrabold font-mono tabular-nums text-white shrink-0 leading-snug">
+                        ${Math.round(rec.installmentAmount).toLocaleString("es-AR")}
+                      </span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    {rec.creditCard ? (
-                      <span className="px-2.5 py-1 rounded-full bg-purple-500/15 text-purple-200 border border-purple-500/30 text-[10px] font-bold">
-                        En Tarjeta
-                      </span>
-                    ) : rec.alreadyApplied ? (
-                      <button
-                        onClick={() => rec.appliedExpenseId && handleUnapplyRecurring(rec.appliedExpenseId)}
-                        disabled={isProcessing}
-                        className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center gap-1 hover:bg-rose-500/20 hover:text-rose-300 hover:border-rose-500/30 transition"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Imputada</span>
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => handleApplyRecurring(rec)}
-                        disabled={isProcessing}
-                        className="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 border border-white/[0.1] text-xs font-semibold active:scale-95 transition"
-                      >
-                        Imputar Mes
-                      </button>
-                    )}
+                  {/* Fila inferior: Cuota / Tarjeta + Acciones */}
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400 font-medium min-w-0">
+                      {rec.totalInstallments ? (
+                        <span className="font-mono text-purple-300 font-bold">
+                          Cuota {rec.installmentNumber}/{rec.totalInstallments}
+                        </span>
+                      ) : (
+                        <span className="text-zinc-400">Mensual fijo</span>
+                      )}
+                      {rec.creditCard && (
+                        <span className="px-2 py-0.5 rounded-full bg-pink-500/20 text-pink-200 border border-pink-500/30 text-[10px] font-bold">
+                          💳 {rec.creditCard.bank} {rec.creditCard.brand}
+                        </span>
+                      )}
+                    </div>
 
-                    <button
-                      onClick={() =>
-                        setConfirmState({
-                          type: "deleteRecurring",
-                          id: rec.id,
-                          title: rec.title,
-                        })
-                      }
-                      disabled={isProcessing}
-                      className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 active:scale-90 transition"
-                      title="Eliminar cuota/fijo"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {rec.creditCard ? (
+                        <span className="px-2.5 py-1 rounded-full bg-purple-500/15 text-purple-200 border border-purple-500/30 text-[10px] font-bold">
+                          En Tarjeta
+                        </span>
+                      ) : rec.alreadyApplied ? (
+                        <button
+                          onClick={() => rec.appliedExpenseId && handleUnapplyRecurring(rec.appliedExpenseId)}
+                          disabled={isProcessing}
+                          className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center gap-1 hover:bg-rose-500/20 hover:text-rose-300 hover:border-rose-500/30 transition"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Imputada</span>
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => handleApplyRecurring(rec)}
+                          disabled={isProcessing}
+                          className="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 border border-white/[0.1] text-xs font-semibold active:scale-95 transition"
+                        >
+                          Imputar Mes
+                        </button>
+                      )}
+
+                      <button
+                        onClick={() =>
+                          setConfirmState({
+                            type: "deleteRecurring",
+                            id: rec.id,
+                            title: rec.title,
+                          })
+                        }
+                        disabled={isProcessing}
+                        className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 active:scale-90 transition"
+                        title="Eliminar cuota/fijo"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}

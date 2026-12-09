@@ -427,25 +427,25 @@ export function InstallmentsManagerView({
         onCancel={() => setDeleteTargetId(null)}
       />
       {/* 1. Tarjeta Hero de Compromisos Fijos del Mes (Stripe Style) */}
-      <section className="super-card rounded-3xl p-5 shadow-2xl relative overflow-hidden">
+      <section className="super-card rounded-3xl p-4 sm:p-5 shadow-2xl relative overflow-hidden">
         {/* Glow de fondo sutil */}
         <div className="absolute -top-16 -right-16 w-44 h-44 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
 
-        <div className="flex items-center justify-between mb-4 relative z-10">
-          <span className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-            <CreditCard className="w-3.5 h-3.5 text-indigo-400" />
-            Compromisos en {monthName} {currentYear}
+        <div className="flex items-center justify-between gap-2 mb-4 relative z-10">
+          <span className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5 min-w-0 truncate">
+            <CreditCard className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <span className="truncate">Compromisos en {monthName} {currentYear}</span>
           </span>
           <button
             onClick={openCreateModal}
-            className="flex items-center gap-1.5 bg-[#635BFF] hover:bg-[#533AFD] text-white text-xs font-bold px-3.5 py-1.5 rounded-full shadow-md active:scale-95 transition border border-indigo-400/25"
+            className="flex items-center gap-1.5 bg-[#635BFF] hover:bg-[#533AFD] text-white text-xs font-bold px-3.5 py-1.5 rounded-full shadow-md active:scale-95 transition border border-indigo-400/25 shrink-0 whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
             <span>Nueva Cuota</span>
           </button>
         </div>
 
-        <div className="flex items-baseline justify-between mb-4 relative z-10">
+        <div className="flex items-end justify-between gap-3 flex-wrap mb-4 relative z-10">
           <div>
             <span className="text-[11px] font-medium text-zinc-400 block mb-0.5">Total en Cuotas & Fijos:</span>
             <span className="text-3xl font-extrabold text-white tracking-tight font-mono tabular-nums">
@@ -825,19 +825,19 @@ export function InstallmentsManagerView({
       )}
 
       {/* 3. Cuotas que tocan pagar en este mes */}
-      <div className="super-card rounded-3xl p-5 shadow-lg space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+      <div className="super-card rounded-3xl p-3.5 sm:p-5 shadow-lg space-y-3">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <h3 className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider truncate">
             Cuotas de {monthName} {currentYear} ({applicableThisMonth.length})
           </h3>
-          <span className="text-[11px] text-zinc-500 font-mono">
+          <span className="text-[11px] text-zinc-500 font-mono shrink-0">
             {applicableThisMonth.filter((r) => r.alreadyApplied).length}/{applicableThisMonth.length} imputadas
           </span>
         </div>
 
         {/* Filtros visuales: Todas, Cuotas, Fijos */}
         {applicableThisMonth.length > 0 && (
-          <div className="flex items-center gap-1.5 pt-1">
+          <div className="flex items-center gap-1.5 pt-1 overflow-x-auto no-scrollbar">
             <button
               onClick={() => setActiveFilter("all")}
               className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition border ${
@@ -908,49 +908,49 @@ export function InstallmentsManagerView({
               return (
                 <div
                   key={item.id}
-                  className="super-card-subtle rounded-2xl p-4 transition-all duration-150 hover:border-white/[0.12] space-y-3.5"
+                  className="super-card-subtle rounded-2xl p-3.5 sm:p-4 transition-all duration-150 hover:border-white/[0.12] space-y-3"
                 >
-                  {/* Top Row: Icon + Title & Subtitle + Amount */}
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0 shadow-sm">
-                        <CategoryIcon name={item.category.name} className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-white truncate">{item.title}</span>
-                          <span
-                            className={`font-bold text-[10px] px-2.5 py-0.5 rounded-full border shrink-0 ${
-                              isAugusto
-                                ? "bg-blue-500/15 text-blue-300 border-blue-400/30"
-                                : "bg-rose-500/15 text-rose-300 border-rose-400/30"
-                            }`}
-                          >
-                            {item.paidBy.name}
-                          </span>
-                        </div>
-                        <p className="text-xs text-zinc-400 mt-0.5 font-medium flex items-center gap-1.5 truncate">
-                          <span className="text-indigo-300 font-semibold font-mono tabular-nums">
-                            {hasInstallments
-                              ? `Cuota ${item.installmentNumber} de ${item.totalInstallments}`
-                              : "Débito mensual fijo"}
-                          </span>
-                          <span>•</span>
-                          <span>{item.category.name}</span>
-                          {hasInstallments && (
-                            <>
-                              <span>•</span>
-                              <span>{remainingCount === 0 ? "¡Última cuota!" : `Faltan ${remainingCount}c`}</span>
-                            </>
-                          )}
-                        </p>
-                      </div>
+                  {/* Top Row: Icon + Title & Amount (full readability on mobile) + Metadata Row */}
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0 shadow-sm mt-0.5">
+                      <CategoryIcon name={item.category.name} className="w-5 h-5" />
                     </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2.5">
+                        <h4 className="text-[15px] sm:text-sm font-bold text-white leading-snug line-clamp-2 break-words">
+                          {item.title}
+                        </h4>
+                        <span className="text-[15px] sm:text-base font-extrabold text-white font-mono tabular-nums shrink-0 leading-snug">
+                          ${Math.round(item.installmentAmount).toLocaleString("es-AR")}
+                        </span>
+                      </div>
 
-                    <div className="text-right shrink-0">
-                      <span className="text-base font-extrabold text-white font-mono tabular-nums block">
-                        ${Math.round(item.installmentAmount).toLocaleString("es-AR")}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 mt-1.5 text-[11px] sm:text-xs text-zinc-400 font-medium">
+                        <span
+                          className={`font-bold text-[10px] px-2 py-0.5 rounded-full border shrink-0 ${
+                            isAugusto
+                              ? "bg-blue-500/15 text-blue-300 border-blue-400/30"
+                              : "bg-rose-500/15 text-rose-300 border-rose-400/30"
+                          }`}
+                        >
+                          {item.paidBy.name}
+                        </span>
+                        <span className="text-indigo-300 font-semibold font-mono tabular-nums">
+                          {hasInstallments
+                            ? `Cuota ${item.installmentNumber}/${item.totalInstallments}`
+                            : "Débito fijo"}
+                        </span>
+                        <span className="text-zinc-600">•</span>
+                        <span>{item.category.name}</span>
+                        {hasInstallments && (
+                          <>
+                            <span className="text-zinc-600">•</span>
+                            <span className={remainingCount === 0 ? "text-amber-300 font-semibold" : ""}>
+                              {remainingCount === 0 ? "¡Última cuota!" : `Faltan ${remainingCount}c`}
+                            </span>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -1036,12 +1036,12 @@ export function InstallmentsManagerView({
       </div>
 
       {/* 4. Listado General de Planes Activos en Curso */}
-      <div className="super-card rounded-3xl p-5 shadow-lg space-y-3">
-        <div className="flex items-center justify-between">
+      <div className="super-card rounded-3xl p-3.5 sm:p-5 shadow-lg space-y-3">
+        <div className="flex items-center justify-between gap-2 px-0.5">
           <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
             Planes Activos en Curso ({activeRegisteredPlans.length})
           </h3>
-          <span className="text-[10px] text-indigo-300/90 font-medium">
+          <span className="text-[10px] text-indigo-300/90 font-medium shrink-0">
             Se auto-suman cada mes
           </span>
         </div>
@@ -1056,13 +1056,22 @@ export function InstallmentsManagerView({
               return (
                 <div
                   key={r.id}
-                  className="bg-[#151d30]/60 hover:bg-[#151d30] border border-white/[0.07] rounded-2xl p-3.5 flex items-center justify-between transition group gap-2"
+                  className="bg-[#151d30]/60 hover:bg-[#151d30] border border-white/[0.07] rounded-2xl p-3.5 transition group space-y-2"
                 >
-                  <div className="space-y-1 min-w-0 pr-1 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-zinc-100 font-bold text-xs truncate">{r.title}</span>
+                  <div className="flex items-start justify-between gap-2.5">
+                    <span className="text-zinc-100 font-bold text-sm sm:text-xs leading-snug line-clamp-2 break-words min-w-0">
+                      {r.title}
+                    </span>
+                    <span className="text-white font-extrabold text-sm sm:text-xs font-mono tabular-nums shrink-0 leading-snug">
+                      ${Math.round(r.installmentAmount).toLocaleString("es-AR")}
+                      <span className="text-[10px] font-medium text-zinc-400">/mes</span>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
                       <span
-                        className={`text-[9px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
                           isAugusto
                             ? "bg-blue-500/15 text-blue-300 border-blue-400/30"
                             : "bg-rose-500/15 text-rose-300 border-rose-400/30"
@@ -1070,36 +1079,36 @@ export function InstallmentsManagerView({
                       >
                         {r.paidBy.name}
                       </span>
+                      <span className="text-zinc-400 text-[11px] font-mono tabular-nums">
+                        {r.totalInstallments ? `${r.totalInstallments} cuotas` : "Mensual fijo"} • Desde{" "}
+                        {MONTH_NAMES[r.startMonth - 1].slice(0, 3)} {r.startYear}
+                      </span>
                     </div>
-                    <p className="text-zinc-400 text-[11px] font-mono tabular-nums">
-                      ${Math.round(r.installmentAmount).toLocaleString("es-AR")}/mes •{" "}
-                      {r.totalInstallments ? `${r.totalInstallments} cuotas` : "Mensual fijo"} • Desde{" "}
-                      {MONTH_NAMES[r.startMonth - 1]} {r.startYear}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      onClick={() => openEditModal(r)}
-                      className="p-2 text-zinc-400 hover:text-indigo-300 active:scale-90 transition rounded-xl hover:bg-indigo-500/10"
-                      title="Editar plan"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => handleToggleArchive(r, false)}
-                      disabled={actionLoadingId === r.id}
-                      className="p-2 text-zinc-400 hover:text-amber-300 active:scale-90 transition rounded-xl hover:bg-amber-500/10"
-                      title="Archivar plan"
-                    >
-                      <Archive className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => handleDelete(r.id)}
-                      className="p-2 text-zinc-400 hover:text-rose-400 active:scale-90 transition rounded-xl hover:bg-rose-500/10"
-                      title="Eliminar plan definitivamente"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        onClick={() => openEditModal(r)}
+                        className="p-2 text-zinc-400 hover:text-indigo-300 active:scale-90 transition rounded-xl hover:bg-indigo-500/10"
+                        title="Editar plan"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => handleToggleArchive(r, false)}
+                        disabled={actionLoadingId === r.id}
+                        className="p-2 text-zinc-400 hover:text-amber-300 active:scale-90 transition rounded-xl hover:bg-amber-500/10"
+                        title="Archivar plan"
+                      >
+                        <Archive className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => handleDelete(r.id)}
+                        className="p-2 text-zinc-400 hover:text-rose-400 active:scale-90 transition rounded-xl hover:bg-rose-500/10"
+                        title="Eliminar plan definitivamente"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -1110,19 +1119,19 @@ export function InstallmentsManagerView({
 
       {/* 5. Sección Colapsable: Planes Archivados y Finalizados */}
       {archivedOrCompletedPlans.length > 0 && (
-        <div className="super-card rounded-3xl p-4 shadow-lg space-y-3 border border-white/[0.06]">
+        <div className="super-card rounded-3xl p-3.5 sm:p-4 shadow-lg space-y-3 border border-white/[0.06]">
           <button
             type="button"
             onClick={() => setShowArchivedSection((prev) => !prev)}
-            className="w-full flex items-center justify-between text-left py-1"
+            className="w-full flex items-center justify-between gap-2 text-left py-1"
           >
-            <div className="flex items-center gap-2">
-              <Archive className="w-4 h-4 text-zinc-400" />
-              <span className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
-                Planes Archivados y Finalizados ({archivedOrCompletedPlans.length})
+            <div className="flex items-center gap-2 min-w-0">
+              <Archive className="w-4 h-4 text-zinc-400 shrink-0" />
+              <span className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider truncate">
+                Archivados y Finalizados ({archivedOrCompletedPlans.length})
               </span>
             </div>
-            <div className="flex items-center gap-1 text-xs text-zinc-400">
+            <div className="flex items-center gap-1 text-xs text-zinc-400 shrink-0">
               <span>{showArchivedSection ? "Ocultar" : "Ver historial"}</span>
               {showArchivedSection ? (
                 <ChevronUp className="w-4 h-4" />
@@ -1140,15 +1149,22 @@ export function InstallmentsManagerView({
                 return (
                   <div
                     key={r.id}
-                    className="bg-black/30 border border-white/[0.06] rounded-2xl p-3.5 flex items-center justify-between transition opacity-80 hover:opacity-100 gap-2"
+                    className="bg-black/30 border border-white/[0.06] rounded-2xl p-3.5 transition opacity-80 hover:opacity-100 space-y-2"
                   >
-                    <div className="space-y-1 min-w-0 pr-1 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-zinc-300 font-bold text-xs truncate line-through decoration-zinc-500">
-                          {r.title}
-                        </span>
+                    <div className="flex items-start justify-between gap-2.5">
+                      <span className="text-zinc-300 font-bold text-sm sm:text-xs leading-snug line-clamp-2 break-words line-through decoration-zinc-500 min-w-0">
+                        {r.title}
+                      </span>
+                      <span className="text-zinc-300 font-bold text-sm sm:text-xs font-mono tabular-nums shrink-0 leading-snug">
+                        ${Math.round(r.installmentAmount).toLocaleString("es-AR")}
+                        <span className="text-[10px] font-medium text-zinc-500">/mes</span>
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                         <span
-                          className={`text-[9px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
                             isAugusto
                               ? "bg-blue-500/10 text-blue-300/80 border-blue-400/20"
                               : "bg-rose-500/10 text-rose-300/80 border-rose-400/20"
@@ -1156,43 +1172,42 @@ export function InstallmentsManagerView({
                         >
                           {r.paidBy.name}
                         </span>
-                        <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-white/10 shrink-0">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-white/10 shrink-0">
                           {r.isCompleted
                             ? `✓ Finalizado (${r.totalInstallments}/${r.totalInstallments})`
                             : "Archivado"}
                         </span>
+                        <span className="text-zinc-500 text-[11px] font-mono tabular-nums">
+                          Desde {MONTH_NAMES[r.startMonth - 1].slice(0, 3)} {r.startYear}
+                        </span>
                       </div>
-                      <p className="text-zinc-500 text-[11px] font-mono tabular-nums">
-                        ${Math.round(r.installmentAmount).toLocaleString("es-AR")}/mes •{" "}
-                        {r.totalInstallments ? `${r.totalInstallments} cuotas` : "Mensual fijo"} • Desde{" "}
-                        {MONTH_NAMES[r.startMonth - 1]} {r.startYear}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        onClick={() => openEditModal(r)}
-                        className="p-2 text-zinc-400 hover:text-indigo-300 active:scale-90 transition rounded-xl hover:bg-indigo-500/10"
-                        title="Editar plan"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      {!r.isCompleted && (
+
+                      <div className="flex items-center gap-0.5 shrink-0">
                         <button
-                          onClick={() => handleToggleArchive(r, true)}
-                          disabled={actionLoadingId === r.id}
-                          className="p-2 text-zinc-400 hover:text-emerald-300 active:scale-90 transition rounded-xl hover:bg-emerald-500/10"
-                          title="Reactivar plan"
+                          onClick={() => openEditModal(r)}
+                          className="p-2 text-zinc-400 hover:text-indigo-300 active:scale-90 transition rounded-xl hover:bg-indigo-500/10"
+                          title="Editar plan"
                         >
-                          <ArchiveRestore className="w-4 h-4" />
+                          <Edit3 className="w-4 h-4" />
                         </button>
-                      )}
-                      <button
-                        onClick={() => handleDelete(r.id)}
-                        className="p-2 text-zinc-400 hover:text-rose-400 active:scale-90 transition rounded-xl hover:bg-rose-500/10"
-                        title="Eliminar definitivamente"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                        {!r.isCompleted && (
+                          <button
+                            onClick={() => handleToggleArchive(r, true)}
+                            disabled={actionLoadingId === r.id}
+                            className="p-2 text-zinc-400 hover:text-emerald-300 active:scale-90 transition rounded-xl hover:bg-emerald-500/10"
+                            title="Reactivar plan"
+                          >
+                            <ArchiveRestore className="w-4 h-4" />
+                          </button>
+                        )}
+                        <button
+                          onClick={() => handleDelete(r.id)}
+                          className="p-2 text-zinc-400 hover:text-rose-400 active:scale-90 transition rounded-xl hover:bg-rose-500/10"
+                          title="Eliminar definitivamente"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );

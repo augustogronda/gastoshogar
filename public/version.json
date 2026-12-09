@@ -1,7 +1,7 @@
 {
-  "version": "1.32.2",
-  "build": 2026120404,
-  "releasedAt": "2026-12-04T00:55:00Z",
-  "title": "Tasa de ahorro real en meses cerrados e historial con porcentajes mensuales",
-  "description": "Corrige el cálculo de ahorro en meses cerrados para que no quede en 0% al transferir o asignar el remanente a tus inversiones, y muestra en el historial de ahorro mensual el porcentaje ahorrado y participación de cada integrante por mes."
+  "version": "1.32.3",
+  "build": 2026120901,
+  "releasedAt": "2026-12-09T13:05:00Z",
+  "title": "Mejor visualización de cards en sección Cuotas para teléfono",
+  "description": "Reorganiza las cards de cuotas del mes, planes activos, archivados y cuotas personales para que los títulos se lean completos en pantallas móviles sin cortarse."
 }

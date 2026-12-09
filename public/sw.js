@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gastoshogar-v1.32.2';
+const CACHE_NAME = 'gastoshogar-v1.32.3';
 
 const PRECACHE_ASSETS = [
   '/',
