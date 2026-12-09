@@ -64,7 +64,6 @@ import {
 } from "@/app/actions";
 import {
   CategoryDonutChart,
-  SpendingPaceChart,
   MonthlyTrendBarChart,
 } from "./analytics/AnalyticsCharts";
 import {
@@ -458,6 +457,7 @@ export function PersonalDashboardView({
   const [personalComparison, setPersonalComparison] = useState<MonthlyComparisonResult | null>(null);
   const [personalTrendData, setPersonalTrendData] = useState<MonthlyTrendPoint[]>([]);
   const [selectedPersonalCategory, setSelectedPersonalCategory] = useState<string | null>(null);
+  const [mobilePersonalChartTab, setMobilePersonalChartTab] = useState<"categorias" | "tendencia">("categorias");
   const [onlyPendingReview, setOnlyPendingReview] = useState(false);
   const [isBatchConfirming, setIsBatchConfirming] = useState(false);
   const [isIncomeModalOpen, setIsIncomeModalOpen] = useState(false);
@@ -1899,9 +1899,44 @@ export function PersonalDashboardView({
             </div>
           </div>
 
-          {/* 2. FILA PRINCIPAL DE GRÁFICOS (Donut 7 cols + Ritmo Diario 5 cols) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            <div className="lg:col-span-7 super-card rounded-3xl p-5 flex flex-col justify-between space-y-4">
+          {/* Selector segmentado de gráficos (solo en Mobile: Torta Categorías vs Últimos 6 Meses) */}
+          <div className="lg:hidden flex bg-zinc-900/90 p-1 rounded-2xl border border-white/[0.08] shadow-inner">
+            {(
+              [
+                { id: "categorias", label: "Torta Categorías", icon: PieChart },
+                { id: "tendencia", label: "Últimos 6 Meses", icon: BarChart3 },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const isActive = mobilePersonalChartTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(8);
+                    setMobilePersonalChartTab(tab.id);
+                  }}
+                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+                    isActive
+                      ? "bg-purple-600 text-white shadow-md shadow-purple-600/30 font-bold"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 2. FILA PRINCIPAL: Donut (6 cols) + Tabla Comparativa por Categoría vs Mes Anterior (6 cols) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div
+              className={`${
+                mobilePersonalChartTab === "categorias" ? "flex" : "hidden lg:flex"
+              } lg:col-span-6 super-card rounded-3xl p-5 flex-col justify-between space-y-4`}
+            >
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
@@ -1958,66 +1993,89 @@ export function PersonalDashboardView({
               )}
             </div>
 
-            <div className="lg:col-span-5 super-card rounded-3xl p-5 flex flex-col justify-between space-y-3">
-              <div>
-                <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-                  <TrendingUp className="w-3.5 h-3.5 text-purple-400" />
-                  Ritmo de Gasto Diario
+            {/* Tabla / Lista Comparativa de Gastos por Categoría vs Mes Anterior */}
+            <div className="lg:col-span-6 super-card rounded-3xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
+                  Gastos por Categoría
                 </h3>
-                <p className="text-[11px] text-zinc-500 mt-0.5">
-                  Curva acumulada vs tu presupuesto personal
-                </p>
+                {personalComparison && personalComparison.prevTotalSpent > 0 && (
+                  <span className="text-[10px] text-zinc-400 font-medium px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08]">
+                    Variación vs. {personalComparison.prevMonthShortLabel}
+                  </span>
+                )}
               </div>
 
-              <SpendingPaceChart
-                expenses={localExpenses}
-                year={currentYear}
-                month={currentMonth}
-                totalBudget={totalPersonalAvailable}
-                accent="purple"
-              />
+              {donutCategories.length === 0 ? (
+                <p className="text-xs text-zinc-400 italic py-2">Sin gastos personales registrados.</p>
+              ) : (
+                <div className="space-y-3.5">
+                  {donutCategories.map((cat) => {
+                    const pct = totalPersonalExpenses > 0 ? (cat.amount / totalPersonalExpenses) * 100 : 0;
+                    const isSelected = selectedPersonalCategory === cat.name;
+                    return (
+                      <div
+                        key={cat.name}
+                        onClick={() => {
+                          triggerHaptic(8);
+                          setSelectedPersonalCategory(isSelected ? null : cat.name);
+                        }}
+                        className={`space-y-1.5 rounded-xl p-2 -mx-2 transition cursor-pointer ${
+                          isSelected ? "bg-white/[0.07]" : "hover:bg-white/[0.03]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-xs gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0">
+                              <CategoryIcon name={cat.name} className="w-3.5 h-3.5" />
+                            </div>
+                            <span className="font-semibold text-white truncate">{cat.name}</span>
+                            <span className="text-zinc-400 text-[10px] shrink-0">({cat.count})</span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {cat.deltaPct !== null && (
+                              <span
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                                  cat.deltaPct === 0
+                                    ? "bg-white/[0.06] text-zinc-400"
+                                    : cat.deltaPct > 0
+                                    ? "bg-rose-500/15 text-rose-300 border border-rose-500/25"
+                                    : "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
+                                }`}
+                              >
+                                {cat.deltaPct === 0 ? "=" : `${cat.deltaPct > 0 ? "↑" : "↓"} ${Math.abs(cat.deltaPct)}%`}
+                              </span>
+                            )}
+                            <span className="font-bold text-white font-mono tabular-nums">
+                              ${Math.round(cat.amount).toLocaleString("es-AR")}
+                            </span>
+                            <span className="text-zinc-300 font-bold tabular-nums w-8 text-right">
+                              {Math.round(pct)}%
+                            </span>
+                          </div>
+                        </div>
 
-              {localExpenses.length > 0 && (
-                <div className="pt-3 border-t border-white/[0.06] space-y-2">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-zinc-300 flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                      Fijos vs. Variables
-                    </span>
-                    <span className="text-zinc-400 font-mono tabular-nums">
-                      {personalStructureSplit.committedPct}% / {personalStructureSplit.variablePct}%
-                    </span>
-                  </div>
-                  <div className="w-full h-2 rounded-full overflow-hidden bg-zinc-800/90 border border-white/[0.08] flex">
-                    {personalStructureSplit.committedPct > 0 && (
-                      <div
-                        className="h-full bg-indigo-500 transition-all duration-300"
-                        style={{ width: `${personalStructureSplit.committedPct}%` }}
-                      />
-                    )}
-                    {personalStructureSplit.variablePct > 0 && (
-                      <div
-                        className="h-full bg-amber-400 transition-all duration-300"
-                        style={{ width: `${personalStructureSplit.variablePct}%` }}
-                      />
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono tabular-nums">
-                    <span className="text-indigo-300">
-                      Fijos: ${Math.round(personalStructureSplit.committedAmount).toLocaleString("es-AR")} ({personalStructureSplit.committedCount})
-                    </span>
-                    <span className="text-amber-300">
-                      Var.: ${Math.round(personalStructureSplit.variableAmount).toLocaleString("es-AR")} ({personalStructureSplit.variableCount})
-                    </span>
-                  </div>
+                        <div className="w-full bg-zinc-800/80 h-2 rounded-full overflow-hidden p-0.5 border border-white/[0.08]">
+                          <div
+                            className="h-full bg-purple-500 rounded-full transition-all duration-300"
+                            style={{ width: `${Math.max(4, pct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
           </div>
 
-          {/* 3. FILA INFERIOR BENTO (Evolución 6 meses + Top 5 Gastos Personales) */}
+          {/* 3. FILA INFERIOR BENTO: Evolución 6 Meses (5 cols) + Fijos vs Variables (3 cols) + Top 5 (4 cols) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            <div className="lg:col-span-7 super-card rounded-3xl p-5 space-y-3">
+            <div
+              className={`${
+                mobilePersonalChartTab === "tendencia" ? "block" : "hidden lg:block"
+              } lg:col-span-5 super-card rounded-3xl p-5 space-y-3`}
+            >
               <div>
                 <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
                   <BarChart3 className="w-3.5 h-3.5 text-purple-400" />
@@ -2030,7 +2088,71 @@ export function PersonalDashboardView({
               <MonthlyTrendBarChart data={personalTrendData} accent="purple" />
             </div>
 
-            <div className="lg:col-span-5 super-card rounded-3xl p-5 space-y-3">
+            {localExpenses.length > 0 && (
+              <div className="lg:col-span-3 super-card rounded-3xl p-5 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                    Fijos vs. Variables
+                  </h3>
+                </div>
+
+                <div className="w-full h-2.5 rounded-full overflow-hidden bg-zinc-800/90 border border-white/[0.08] flex">
+                  {personalStructureSplit.committedPct > 0 && (
+                    <div
+                      className="h-full bg-indigo-500 transition-all duration-300"
+                      style={{ width: `${personalStructureSplit.committedPct}%` }}
+                    />
+                  )}
+                  {personalStructureSplit.variablePct > 0 && (
+                    <div
+                      className="h-full bg-amber-400 transition-all duration-300"
+                      style={{ width: `${personalStructureSplit.variablePct}%` }}
+                    />
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5">
+                  <div className="bg-indigo-950/25 border border-indigo-500/25 rounded-2xl p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-indigo-300 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-indigo-400" />
+                        Fijos y Cuotas
+                      </span>
+                      <span className="text-[11px] font-bold text-indigo-200 tabular-nums">
+                        {personalStructureSplit.committedPct}%
+                      </span>
+                    </div>
+                    <span className="text-base font-bold text-white block mt-1 font-mono tabular-nums">
+                      ${Math.round(personalStructureSplit.committedAmount).toLocaleString("es-AR")}
+                    </span>
+                    <span className="text-[10px] text-zinc-400 block mt-0.5">
+                      {personalStructureSplit.committedCount} · cuotas, recurrentes, servicios
+                    </span>
+                  </div>
+
+                  <div className="bg-amber-950/20 border border-amber-500/25 rounded-2xl p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-amber-400" />
+                        Variables
+                      </span>
+                      <span className="text-[11px] font-bold text-amber-200 tabular-nums">
+                        {personalStructureSplit.variablePct}%
+                      </span>
+                    </div>
+                    <span className="text-base font-bold text-white block mt-1 font-mono tabular-nums">
+                      ${Math.round(personalStructureSplit.variableAmount).toLocaleString("es-AR")}
+                    </span>
+                    <span className="text-[10px] text-zinc-400 block mt-0.5">
+                      {personalStructureSplit.variableCount} · compras del día a día
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className={`${localExpenses.length > 0 ? "lg:col-span-4" : "lg:col-span-7"} super-card rounded-3xl p-5 space-y-3`}>
               <div className="flex items-center justify-between">
                 <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
                   <TrendingUp className="w-3.5 h-3.5 text-amber-400" />

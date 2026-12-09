@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { CategoryIcon } from "../ui/icons";
+import { triggerHaptic } from "@/lib/haptics";
 import type { MonthlyTrendPoint } from "@/app/actions";
 
 export const CATEGORY_CHART_PALETTE = [
@@ -143,9 +144,10 @@ export function CategoryDonutChart({
                   }}
                   onMouseEnter={() => setHoveredName(slice.name)}
                   onMouseLeave={() => setHoveredName(null)}
-                  onClick={() =>
-                    onSelectCategory?.(selectedCategory === slice.name ? null : slice.name)
-                  }
+                  onClick={() => {
+                    triggerHaptic(8);
+                    onSelectCategory?.(selectedCategory === slice.name ? null : slice.name);
+                  }}
                 />
               );
             })}
@@ -167,6 +169,20 @@ export function CategoryDonutChart({
                 <span className="text-[11px] font-bold text-zinc-300 tabular-nums">
                   {activeSlice.pct}% · {activeSlice.count} {activeSlice.count === 1 ? "gasto" : "gastos"}
                 </span>
+                {activeSlice.deltaPct !== null &&
+                  activeSlice.deltaPct !== undefined &&
+                  activeSlice.deltaPct !== 0 && (
+                    <span
+                      className={`mt-1 inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold tabular-nums ${
+                        activeSlice.deltaPct > 0
+                          ? "bg-rose-500/20 text-rose-300"
+                          : "bg-emerald-500/20 text-emerald-300"
+                      }`}
+                    >
+                      {activeSlice.deltaPct > 0 ? "↑" : "↓"} {Math.abs(activeSlice.deltaPct)}%
+                      {prevMonthShortLabel ? ` vs ${prevMonthShortLabel}` : ""}
+                    </span>
+                  )}
               </>
             ) : (
               <>
@@ -206,9 +222,10 @@ export function CategoryDonutChart({
               type="button"
               onMouseEnter={() => setHoveredName(slice.name)}
               onMouseLeave={() => setHoveredName(null)}
-              onClick={() =>
-                onSelectCategory?.(selectedCategory === slice.name ? null : slice.name)
-              }
+              onClick={() => {
+                triggerHaptic(8);
+                onSelectCategory?.(selectedCategory === slice.name ? null : slice.name);
+              }}
               className={`w-full text-left rounded-xl px-3 py-2 transition-all duration-150 border flex items-center justify-between gap-2 cursor-pointer ${
                 isSelected
                   ? "bg-white/[0.1] border-blue-400/50 shadow-sm"
@@ -280,6 +297,7 @@ export function SpendingPaceChart({
   accent = "blue",
 }: SpendingPaceChartProps) {
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
 
   const daysInMonth = useMemo(() => new Date(year, month, 0).getDate(), [year, month]);
 
@@ -368,6 +386,21 @@ export function SpendingPaceChart({
   const isOverIdeal =
     activePoint && totalBudget > 0 ? activePoint.cumulative > activePoint.ideal * 1.05 : false;
 
+  const updateDayFromClientX = (clientX: number) => {
+    const svgEl = svgRef.current;
+    if (!svgEl || plottedPoints.length === 0) return;
+    const rect = svgEl.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const svgX = ((clientX - rect.left) / rect.width) * width;
+    const clampedRatio = Math.max(0, Math.min(1, (svgX - padL) / Math.max(1, chartW)));
+    const day = Math.round(1 + clampedRatio * Math.max(1, daysInMonth - 1));
+    const clampedDay = Math.min(Math.max(1, activeLastDay), Math.max(1, day));
+    setHoveredDay((prev) => {
+      if (prev !== clampedDay) triggerHaptic(4);
+      return clampedDay;
+    });
+  };
+
   return (
     <div className="space-y-2">
       {/* Cabecera de lectura dinámica */}
@@ -410,9 +443,16 @@ export function SpendingPaceChart({
       </div>
 
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-44 sm:h-48 overflow-visible select-none"
+        className="w-full h-44 sm:h-48 overflow-visible select-none touch-none"
         onMouseLeave={() => setHoveredDay(null)}
+        onPointerDown={(e) => updateDayFromClientX(e.clientX)}
+        onPointerMove={(e) => {
+          if (e.pointerType === "touch" || e.buttons > 0) {
+            updateDayFromClientX(e.clientX);
+          }
+        }}
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -537,14 +577,16 @@ export function MonthlyTrendBarChart({
   accent = "blue",
 }: MonthlyTrendBarChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
 
   const maxVal = useMemo(() => {
     const peak = data.reduce((m, d) => Math.max(m, d.budget, d.spent), 0);
     return Math.max(peak, 1) * 1.12;
   }, [data]);
 
+  const effectiveIdx = hoveredIdx ?? selectedIdx;
   const activePoint =
-    hoveredIdx !== null ? data[hoveredIdx] ?? null : data[data.length - 1] ?? null;
+    effectiveIdx !== null ? data[effectiveIdx] ?? null : data[data.length - 1] ?? null;
 
   const hasAnyData = data.some((d) => d.budget > 0 || d.spent > 0);
   if (!hasAnyData) {
@@ -604,14 +646,19 @@ export function MonthlyTrendBarChart({
           const budgetH = Math.max(point.budget > 0 ? 6 : 2, Math.round((point.budget / maxVal) * 100));
           const spentH = Math.max(point.spent > 0 ? 6 : 2, Math.round((point.spent / maxVal) * 100));
           const isOver = point.budget > 0 && point.spent > point.budget;
-          const isActive = hoveredIdx === idx || (hoveredIdx === null && point.isCurrent);
+          const isActive = effectiveIdx === idx || (effectiveIdx === null && point.isCurrent);
 
           return (
-            <div
+            <button
               key={`${point.year}-${point.month}`}
-              className="flex flex-col items-center h-full justify-end gap-1.5 cursor-pointer group"
+              type="button"
+              className="flex flex-col items-center h-full justify-end gap-1.5 cursor-pointer group focus:outline-none"
               onMouseEnter={() => setHoveredIdx(idx)}
               onMouseLeave={() => setHoveredIdx(null)}
+              onClick={() => {
+                triggerHaptic(8);
+                setSelectedIdx((prev) => (prev === idx ? null : idx));
+              }}
             >
               <div className="w-full flex items-end justify-center gap-1 h-full">
                 {/* Barra Presupuesto/Base */}
@@ -638,7 +685,7 @@ export function MonthlyTrendBarChart({
               >
                 {point.shortLabel}
               </span>
-            </div>
+            </button>
           );
         })}
       </div>

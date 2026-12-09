@@ -1,7 +1,7 @@
 {
-  "version": "1.33.0",
-  "build": 2026120902,
-  "releasedAt": "2026-12-09T13:32:00Z",
-  "title": "Rediseño Web Desktop y Nuevo Análisis con Gráficos Interactivos",
-  "description": "Aprovecha el ancho completo del monitor con Bento Grid en Análisis (Donut interactivo por categoría, curva de ritmo diario y evolución de últimos 6 meses), layout multi-columna en Cuotas y Personal, clic derecho nativo y eliminación de scroll horizontal en escritorio."
+  "version": "1.33.1",
+  "build": 2026120903,
+  "releasedAt": "2026-12-09T13:48:00Z",
+  "title": "Análisis refinado: Remanente por persona arriba, comparativa por categoría y gráficos táctiles",
+  "description": "Ubica el remanente por persona arriba en la tarjeta principal de Análisis (mobile y web), recupera la lista comparativa por categoría vs mes anterior conectada al gráfico Donut, quita la curva de ritmo diario y suma selector segmentado y soporte táctil en mobile."
 }

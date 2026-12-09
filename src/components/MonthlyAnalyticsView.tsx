@@ -32,7 +32,6 @@ import {
 import {
   CategoryDonutChart,
   MonthlyTrendBarChart,
-  SpendingPaceChart,
 } from "./analytics/AnalyticsCharts";
 
 const MONTH_NAMES_LOOKUP = [
@@ -149,6 +148,7 @@ export function MonthlyAnalyticsView({
   const [comparison, setComparison] = useState<MonthlyComparisonResult | null>(null);
   const [trendData, setTrendData] = useState<MonthlyTrendPoint[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [mobileChartTab, setMobileChartTab] = useState<"categorias" | "tendencia">("categorias");
 
   useEffect(() => {
     setSelectedCategory(null);
@@ -241,7 +241,6 @@ export function MonthlyAnalyticsView({
     [year, resolvedMonth, remainingPool, totalAvailablePool, totalSpent, isClosed]
   );
 
-  // Porcentaje real gastado (sin contar lo transferido a inversión como gasto)
   const realSpendPct =
     totalAvailablePool > 0 ? Math.round((totalSpent / totalAvailablePool) * 100) : Math.round(burnRatePct);
   const netSaved = totalAvailablePool - totalSpent;
@@ -252,7 +251,7 @@ export function MonthlyAnalyticsView({
 
   return (
     <div className="space-y-5 animate-fade-in">
-      {/* 1. Tarjeta de Diagnóstico Mensual + 4 KPIs ejecutivos en Desktop */}
+      {/* 1. Tarjeta de Diagnóstico Mensual + 4 KPIs ejecutivos */}
       <div className="super-card rounded-3xl p-5 shadow-xl space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
@@ -410,43 +409,147 @@ export function MonthlyAnalyticsView({
           </div>
         </div>
 
-        {/* Diagnóstico + Banner FCI en 2 columnas en Desktop */}
+        {/* Remanente por Persona (reemplaza el mensaje de ritmo) + Banner FCI en 2 columnas en Desktop */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          <div
-            className={`${
-              onOpenFCIModal ? "lg:col-span-7" : "lg:col-span-12"
-            } bg-purple-950/30 border border-purple-500/30 rounded-2xl p-3.5 flex items-start gap-2.5 shadow-sm`}
-          >
-            <Sparkles className="w-4 h-4 text-purple-300 shrink-0 mt-0.5" />
-            <div className="text-xs text-zinc-200 leading-relaxed">
-              {totalSpent === 0 ? (
-                <p>Todavía no hay gastos registrados este mes para generar métricas.</p>
-              ) : isClosed && netSaved > 0 ? (
-                <p>
-                  <strong className="text-purple-300">¡Excelente cierre!</strong> Ahorraron{" "}
-                  <span className="text-emerald-400 font-bold font-mono tabular-nums">
-                    ${Math.round(netSaved).toLocaleString("es-AR")}
-                  </span>{" "}
-                  ({Math.max(0, 100 - realSpendPct)}% del fondo común) en {monthName}.
-                </p>
-              ) : netSaved > 0 ? (
-                <p>
-                  <strong className="text-purple-300">¡Muy buen ritmo!</strong> Tienen un remanente proyectado de{" "}
-                  <span className="text-emerald-400 font-bold font-mono tabular-nums">
-                    ${Math.round(netSaved).toLocaleString("es-AR")}
-                  </span>{" "}
-                  que podrán destinar a inversión al cerrar el mes.
-                </p>
-              ) : (
-                <p>
-                  <strong className="text-amber-300">Atención:</strong> Los gastos superaron el presupuesto común ({contributionPct}%). Convendría revisar categorías variables.
-                </p>
-              )}
+          {memberBalances.length >= 2 ? (() => {
+            const memberAugusto =
+              memberBalances.find((m) => m.name.toLowerCase().includes("augusto")) ||
+              memberBalances[0];
+            const memberAgus =
+              memberBalances.find((m) => !m.name.toLowerCase().includes("augusto")) ||
+              memberBalances[1];
+
+            const members = [
+              {
+                member: memberAugusto,
+                cardClass: "bg-blue-950/30 border-blue-500/30",
+                nameClass: "text-blue-300",
+                dotClass: "bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)]",
+                barClass: "bg-blue-500",
+              },
+              {
+                member: memberAgus,
+                cardClass: "bg-rose-950/30 border-rose-500/30",
+                nameClass: "text-rose-300",
+                dotClass: "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)]",
+                barClass: "bg-rose-500",
+              },
+            ];
+
+            return (
+              <div className={onOpenFCIModal ? "lg:col-span-8" : "lg:col-span-12"}>
+                <div className="flex items-center justify-between mb-2 px-0.5">
+                  <span className="text-[10px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-rose-400" />
+                    Remanente por Persona
+                  </span>
+                  <span className="text-[10px] font-semibold text-zinc-400">
+                    Meta {contributionPct}% c/u
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                  {members.map(({ member, cardClass, nameClass, dotClass, barClass }) => {
+                    const remaining = member.committedAmount - member.outOfPocketPaid;
+                    const isOverBudget = remaining < 0;
+                    const spentPct =
+                      member.committedAmount > 0
+                        ? Math.min(100, Math.round((member.outOfPocketPaid / member.committedAmount) * 100))
+                        : 0;
+
+                    return (
+                      <div
+                        key={member.userId || member.name}
+                        className={`${cardClass} border rounded-2xl p-3 sm:p-3.5 shadow-sm flex flex-col justify-between`}
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+                              <span className={`text-xs sm:text-sm font-bold ${nameClass} truncate`}>
+                                {member.name}
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-medium text-zinc-400 block mt-0.5">
+                              {isOverBudget ? "Excedido" : "Remanente"}
+                            </span>
+                          </div>
+                          <span
+                            className={`text-lg sm:text-xl font-extrabold font-mono tabular-nums ${
+                              isOverBudget ? "text-amber-300" : "text-white"
+                            }`}
+                          >
+                            {isOverBudget ? "-" : ""}${Math.round(Math.abs(remaining)).toLocaleString("es-AR")}
+                          </span>
+                        </div>
+
+                        <div className="mt-2.5 pt-2 border-t border-white/[0.08] space-y-1">
+                          <div className="w-full bg-zinc-900/80 h-1.5 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                isOverBudget ? "bg-amber-400" : barClass
+                              }`}
+                              style={{ width: `${spentPct}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono tabular-nums">
+                            <span className="font-sans">Pagó ({spentPct}%)</span>
+                            <span className="text-zinc-200 font-semibold">
+                              ${Math.round(member.outOfPocketPaid).toLocaleString("es-AR")}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono tabular-nums">
+                            <span className="font-sans">
+                              {(member.carriedOverAmount ?? 0) > 0 ? "Meta + ant." : "Meta"}
+                            </span>
+                            <span className="text-zinc-300">
+                              ${Math.round(member.committedAmount).toLocaleString("es-AR")}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })() : (
+            <div
+              className={`${
+                onOpenFCIModal ? "lg:col-span-8" : "lg:col-span-12"
+              } bg-purple-950/30 border border-purple-500/30 rounded-2xl p-3.5 flex items-start gap-2.5 shadow-sm`}
+            >
+              <Sparkles className="w-4 h-4 text-purple-300 shrink-0 mt-0.5" />
+              <div className="text-xs text-zinc-200 leading-relaxed">
+                {totalSpent === 0 ? (
+                  <p>Todavía no hay gastos registrados este mes para generar métricas.</p>
+                ) : isClosed && netSaved > 0 ? (
+                  <p>
+                    <strong className="text-purple-300">¡Excelente cierre!</strong> Ahorraron{" "}
+                    <span className="text-emerald-400 font-bold font-mono tabular-nums">
+                      ${Math.round(netSaved).toLocaleString("es-AR")}
+                    </span>{" "}
+                    ({Math.max(0, 100 - realSpendPct)}% del fondo común) en {monthName}.
+                  </p>
+                ) : netSaved > 0 ? (
+                  <p>
+                    <strong className="text-purple-300">¡Muy buen ritmo!</strong> Tienen un remanente proyectado de{" "}
+                    <span className="text-emerald-400 font-bold font-mono tabular-nums">
+                      ${Math.round(netSaved).toLocaleString("es-AR")}
+                    </span>{" "}
+                    que podrán destinar a inversión al cerrar el mes.
+                  </p>
+                ) : (
+                  <p>
+                    <strong className="text-amber-300">Atención:</strong> Los gastos superaron el presupuesto común ({contributionPct}%). Convendría revisar categorías variables.
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           {onOpenFCIModal && (
-            <div className="lg:col-span-5">
+            <div className="lg:col-span-4 flex flex-col justify-end">
               <div
                 onClick={() => {
                   triggerHaptic(10);
@@ -541,10 +644,45 @@ export function MonthlyAnalyticsView({
         )}
       </div>
 
-      {/* 2. FILA PRINCIPAL DE GRÁFICOS (Bento Grid 7 cols Donut + 5 cols Ritmo Diario) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      {/* Selector segmentado de gráficos (solo en Mobile: Torta Categorías vs Últimos 6 Meses) */}
+      <div className="lg:hidden flex bg-zinc-900/90 p-1 rounded-2xl border border-white/[0.08] shadow-inner">
+        {(
+          [
+            { id: "categorias", label: "Torta Categorías", icon: PieChart },
+            { id: "tendencia", label: "Últimos 6 Meses", icon: BarChart3 },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const isActive = mobileChartTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                triggerHaptic(8);
+                setMobileChartTab(tab.id);
+              }}
+              className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+                isActive
+                  ? "bg-blue-600 text-white shadow-md shadow-blue-600/30 font-bold"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 3. FILA PRINCIPAL: Donut Interactivo (6 cols) + Tabla Comparativa por Categoría vs Mes Anterior (6 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Gráfico de Torta / Donut Interactivo por Categoría */}
-        <div className="lg:col-span-7 super-card rounded-3xl p-5 flex flex-col justify-between space-y-4">
+        <div
+          className={`${
+            mobileChartTab === "categorias" ? "flex" : "hidden lg:flex"
+          } lg:col-span-6 super-card rounded-3xl p-5 flex-col justify-between space-y-4`}
+        >
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
@@ -609,197 +747,166 @@ export function MonthlyAnalyticsView({
           )}
         </div>
 
-        {/* Gráfico de Ritmo de Gasto Acumulado del Mes */}
-        <div className="lg:col-span-5 super-card rounded-3xl p-5 flex flex-col justify-between space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-                <TrendingUp className="w-3.5 h-3.5 text-blue-400" />
-                Ritmo de Gasto Diario
-              </h3>
-              <p className="text-[11px] text-zinc-500 mt-0.5">
-                Curva acumulada vs presupuesto ideal
-              </p>
-            </div>
+        {/* Tabla / Lista Comparativa de Gastos por Categoría vs Mes Anterior (Siempre visible) */}
+        <div className="lg:col-span-6 super-card rounded-3xl p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
+              Gastos por Categoría
+            </h3>
+            {comparison && comparison.prevTotalSpent > 0 && (
+              <span className="text-[10px] text-zinc-400 font-medium px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/[0.08]">
+                Variación vs. {comparison.prevMonthShortLabel}
+              </span>
+            )}
           </div>
 
-          <SpendingPaceChart
-            expenses={expenses}
-            year={year}
-            month={resolvedMonth}
-            totalBudget={totalAvailablePool}
-            accent="blue"
-          />
+          {sortedCategories.length === 0 ? (
+            <p className="text-xs text-zinc-400 italic py-2">Sin gastos en este período.</p>
+          ) : (
+            <div className="space-y-3.5">
+              {sortedCategories.map((cat) => {
+                const pctOfTotal = totalSpent > 0 ? (cat.amount / totalSpent) * 100 : 0;
+                const isSelected = selectedCategory === cat.name;
 
-          {/* Resumen Fijos vs Variables compacto integrado */}
-          {expenses.length > 0 && (
-            <div className="pt-3 border-t border-white/[0.06] space-y-2">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-zinc-300 flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-blue-400" />
-                  Fijos vs. Variables
-                </span>
-                <span className="text-zinc-400 font-mono tabular-nums">
-                  {structureSplit.committedPct}% / {structureSplit.variablePct}%
-                </span>
-              </div>
-              <div className="w-full h-2 rounded-full overflow-hidden bg-zinc-800/90 border border-white/[0.08] flex">
-                {structureSplit.committedPct > 0 && (
+                return (
                   <div
-                    className="h-full bg-blue-500 transition-all duration-300"
-                    style={{ width: `${structureSplit.committedPct}%` }}
-                  />
-                )}
-                {structureSplit.variablePct > 0 && (
-                  <div
-                    className="h-full bg-amber-400 transition-all duration-300"
-                    style={{ width: `${structureSplit.variablePct}%` }}
-                  />
-                )}
-              </div>
-              <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono tabular-nums">
-                <span className="text-blue-300">
-                  Fijos: ${Math.round(structureSplit.committedAmount).toLocaleString("es-AR")} ({structureSplit.committedCount})
-                </span>
-                <span className="text-amber-300">
-                  Var.: ${Math.round(structureSplit.variableAmount).toLocaleString("es-AR")} ({structureSplit.variableCount})
-                </span>
-              </div>
+                    key={cat.name}
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setSelectedCategory(isSelected ? null : cat.name);
+                    }}
+                    className={`space-y-1.5 rounded-xl p-2 -mx-2 transition cursor-pointer ${
+                      isSelected ? "bg-white/[0.07]" : "hover:bg-white/[0.03]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0">
+                          <CategoryIcon name={cat.name} className="w-3.5 h-3.5" />
+                        </div>
+                        <span className="font-semibold text-white truncate">{cat.name}</span>
+                        <span className="text-zinc-400 text-[10px] shrink-0">({cat.count})</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {cat.deltaPct !== null && <DeltaBadge deltaPct={cat.deltaPct} />}
+                        <span className="font-bold text-white font-mono tabular-nums">
+                          ${Math.round(cat.amount).toLocaleString("es-AR")}
+                        </span>
+                        <span className="text-zinc-300 font-bold tabular-nums w-8 text-right">
+                          {Math.round(pctOfTotal)}%
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="w-full bg-zinc-800/80 h-2 rounded-full overflow-hidden p-0.5 border border-white/[0.08]">
+                      <div
+                        className="h-full bg-blue-500 rounded-full transition-all duration-300"
+                        style={{ width: `${Math.max(4, pctOfTotal)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
       </div>
 
-      {/* 3. FILA INFERIOR BENTO (Evolución 6 meses + Remanente por Persona + Top 5) */}
+      {/* 4. FILA INFERIOR BENTO: Evolución 6 Meses (5 cols) + Fijos vs Variables (3 cols) + Top 5 (4 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Evolución de últimos 6 meses */}
-        <div className="lg:col-span-5 super-card rounded-3xl p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-                <BarChart3 className="w-3.5 h-3.5 text-cyan-400" />
-                Evolución Últimos 6 Meses
-              </h3>
-              <p className="text-[11px] text-zinc-500 mt-0.5">
-                Fondo común vs. gasto real mensual
-              </p>
-            </div>
+        <div
+          className={`${
+            mobileChartTab === "tendencia" ? "block" : "hidden lg:block"
+          } lg:col-span-5 super-card rounded-3xl p-5 space-y-3`}
+        >
+          <div>
+            <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+              <BarChart3 className="w-3.5 h-3.5 text-cyan-400" />
+              Evolución Últimos 6 Meses
+            </h3>
+            <p className="text-[11px] text-zinc-500 mt-0.5">
+              Fondo común vs. gasto real mensual
+            </p>
           </div>
           <MonthlyTrendBarChart data={trendData} accent="blue" />
         </div>
 
-        {/* Remanente y Balance por Persona (Augusto & Agus) */}
-        {memberBalances.length >= 2 && (() => {
-          const memberAugusto =
-            memberBalances.find((m) => m.name.toLowerCase().includes("augusto")) ||
-            memberBalances[0];
-          const memberAgus =
-            memberBalances.find((m) => !m.name.toLowerCase().includes("augusto")) ||
-            memberBalances[1];
+        {/* Fijos y Esenciales vs. Variables */}
+        {expenses.length > 0 && (
+          <div className="lg:col-span-3 super-card rounded-3xl p-5 space-y-3.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-blue-400" />
+                Fijos vs. Variables
+              </h3>
+            </div>
 
-          const members = [
-            {
-              member: memberAugusto,
-              cardClass: "bg-blue-950/30 border-blue-500/30",
-              nameClass: "text-blue-300",
-              dotClass: "bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)]",
-              barClass: "bg-blue-500",
-            },
-            {
-              member: memberAgus,
-              cardClass: "bg-rose-950/30 border-rose-500/30",
-              nameClass: "text-rose-300",
-              dotClass: "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)]",
-              barClass: "bg-rose-500",
-            },
-          ];
+            <div className="w-full h-2.5 rounded-full overflow-hidden bg-zinc-800/90 border border-white/[0.08] flex">
+              {structureSplit.committedPct > 0 && (
+                <div
+                  className="h-full bg-blue-500 transition-all duration-300"
+                  style={{ width: `${structureSplit.committedPct}%` }}
+                />
+              )}
+              {structureSplit.variablePct > 0 && (
+                <div
+                  className="h-full bg-amber-400 transition-all duration-300"
+                  style={{ width: `${structureSplit.variablePct}%` }}
+                />
+              )}
+            </div>
 
-          return (
-            <div className="lg:col-span-4 super-card rounded-3xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-rose-400" />
-                  Remanente por Persona
-                </h3>
-                <span className="text-[10px] font-semibold text-zinc-400 px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.08]">
-                  Meta {contributionPct}%
+            <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5">
+              <div className="bg-blue-950/25 border border-blue-500/25 rounded-2xl p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-blue-300 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-blue-400" />
+                    Fijos y Esenciales
+                  </span>
+                  <span className="text-[11px] font-bold text-blue-200 tabular-nums">
+                    {structureSplit.committedPct}%
+                  </span>
+                </div>
+                <span className="text-base font-bold text-white block mt-1 font-mono tabular-nums">
+                  ${Math.round(structureSplit.committedAmount).toLocaleString("es-AR")}
+                </span>
+                <span className="text-[10px] text-zinc-400 block mt-0.5">
+                  {structureSplit.committedCount} · alquiler, expensas, servicios, cuotas
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3">
-                {members.map(({ member, cardClass, nameClass, dotClass, barClass }) => {
-                  const remaining = member.committedAmount - member.outOfPocketPaid;
-                  const isOverBudget = remaining < 0;
-                  const spentPct =
-                    member.committedAmount > 0
-                      ? Math.min(100, Math.round((member.outOfPocketPaid / member.committedAmount) * 100))
-                      : 0;
-
-                  return (
-                    <div
-                      key={member.userId || member.name}
-                      className={`${cardClass} border rounded-2xl p-3.5 shadow-sm flex flex-col justify-between`}
-                    >
-                      <div>
-                        <div className="flex items-center justify-between">
-                          <span className={`text-xs font-bold ${nameClass} truncate`}>
-                            {member.name}
-                          </span>
-                          <span className={`w-2 h-2 rounded-full ${dotClass}`} />
-                        </div>
-
-                        <span className="text-[10px] font-medium text-zinc-400 block mt-1.5">
-                          {isOverBudget ? "Excedido de meta" : "Remanente libre"}
-                        </span>
-                        <span
-                          className={`text-lg font-extrabold block mt-0.5 font-mono tabular-nums ${
-                            isOverBudget ? "text-amber-300" : "text-white"
-                          }`}
-                        >
-                          {isOverBudget ? "-" : ""}${Math.round(Math.abs(remaining)).toLocaleString("es-AR")}
-                        </span>
-                      </div>
-
-                      <div className="mt-2.5 pt-2 border-t border-white/[0.08] space-y-1">
-                        <div className="w-full bg-zinc-900/80 h-1.5 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all duration-300 ${
-                              isOverBudget ? "bg-amber-400" : barClass
-                            }`}
-                            style={{ width: `${spentPct}%` }}
-                          />
-                        </div>
-                        <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono tabular-nums">
-                          <span className="font-sans">Pagó</span>
-                          <span className="text-zinc-200 font-semibold">
-                            ${Math.round(member.outOfPocketPaid).toLocaleString("es-AR")}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono tabular-nums">
-                          <span className="font-sans">Meta</span>
-                          <span className="text-zinc-300">
-                            ${Math.round(member.committedAmount).toLocaleString("es-AR")}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="bg-amber-950/20 border border-amber-500/25 rounded-2xl p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-amber-400" />
+                    Variables
+                  </span>
+                  <span className="text-[11px] font-bold text-amber-200 tabular-nums">
+                    {structureSplit.variablePct}%
+                  </span>
+                </div>
+                <span className="text-base font-bold text-white block mt-1 font-mono tabular-nums">
+                  ${Math.round(structureSplit.variableAmount).toLocaleString("es-AR")}
+                </span>
+                <span className="text-[10px] text-zinc-400 block mt-0.5">
+                  {structureSplit.variableCount} · compras del día a día
+                </span>
               </div>
             </div>
-          );
-        })()}
+          </div>
+        )}
 
         {/* Top 5 Mayores Gastos del Mes */}
         <div
           className={`${
-            memberBalances.length >= 2 ? "lg:col-span-3" : "lg:col-span-7"
+            expenses.length > 0 ? "lg:col-span-4" : "lg:col-span-7"
           } super-card rounded-3xl p-5 space-y-3`}
         >
           <div className="flex items-center justify-between">
             <h3 className="text-[11px] font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
               <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
-              Mayores Gastos
+              Mayores Gastos del Mes
             </h3>
             <span className="text-[10px] text-zinc-400 font-medium">
               Top {topExpenses.length}
@@ -821,6 +928,9 @@ export function MonthlyAnalyticsView({
                       <span className="w-5 h-5 rounded-full bg-white/[0.07] text-[10px] font-bold text-zinc-300 flex items-center justify-center shrink-0 tabular-nums">
                         {idx + 1}
                       </span>
+                      <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-200 shrink-0">
+                        <CategoryIcon name={exp.category.name} className="w-3.5 h-3.5" />
+                      </div>
                       <div className="min-w-0">
                         <span className="text-xs font-semibold text-white block truncate">
                           {exp.title}
