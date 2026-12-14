@@ -28,6 +28,7 @@ import {
   Copy,
   CheckSquare,
   ArrowLeftRight,
+  ArrowRight,
 } from "./ui/icons";
 import { ConfirmDialog, ToastBanner, useToast } from "./ui/ConfirmDialog";
 import { PersonalIncomeModal } from "./PersonalIncomeModal";
@@ -503,6 +504,7 @@ export function PersonalDashboardView({
 
   const [localExpenses, setLocalExpenses] = useState<PersonalExpenseItem[]>(serverExpenses || []);
   const [mounted, setMounted] = useState(false);
+  const [personalDeficitAction, setPersonalDeficitAction] = useState<"CARRY_OVER_DEBT" | "ABSORB">("CARRY_OVER_DEBT");
 
   useEffect(() => {
     setMounted(true);
@@ -515,8 +517,14 @@ export function PersonalDashboardView({
   }, [serverExpenses]);
 
   const totalPersonalExpenses = localExpenses.reduce((sum, e) => sum + e.amount, 0);
-  const remainingPersonalPool = Math.max(0, totalPersonalAvailable - totalPersonalExpenses);
-  const personalBurnRatePct = totalPersonalAvailable > 0 ? (totalPersonalExpenses / totalPersonalAvailable) * 100 : 0;
+  const remainingPersonalPool = totalPersonalAvailable - totalPersonalExpenses;
+  const personalDeficit = remainingPersonalPool < -0.5 ? Math.abs(remainingPersonalPool) : 0;
+  const personalBurnRatePct =
+    totalPersonalAvailable > 0
+      ? (totalPersonalExpenses / totalPersonalAvailable) * 100
+      : totalPersonalExpenses > 0 || carriedOverPersonal < 0
+      ? 100
+      : 0;
 
   const burnColor =
     personalBurnRatePct > 90
@@ -821,9 +829,22 @@ export function PersonalDashboardView({
   const handleClosePersonalMonth = async () => {
     setIsProcessing(true);
     try {
-      await closePersonalMonthAction(currentUser.id, currentYear, currentMonth);
+      const result = await closePersonalMonthAction(currentUser.id, currentYear, currentMonth, {
+        deficitAction: personalDeficitAction,
+      });
       setIsCloseModalOpen(false);
-      showToast("✓ Mes personal cerrado");
+      router.refresh();
+      if (result.debtCarriedOver && result.debtCarriedOver > 0) {
+        showToast(
+          `✓ Mes personal cerrado • Deuda de $${Math.round(result.debtCarriedOver).toLocaleString("es-AR")} transferida al próximo mes`
+        );
+      } else if (result.unspent > 0) {
+        showToast(
+          `✓ Mes personal cerrado • +$${Math.round(result.unspent).toLocaleString("es-AR")} trasladados al próximo mes`
+        );
+      } else {
+        showToast("✓ Mes personal cerrado");
+      }
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : "Error al cerrar mes personal", "error");
     } finally {
@@ -1217,16 +1238,28 @@ export function PersonalDashboardView({
                   ${Math.round(totalPersonalExpenses).toLocaleString("es-AR")}
                 </span>
               </div>
-              <div className="text-right bg-indigo-500/[0.08] border border-indigo-400/20 rounded-2xl px-3.5 py-2 flex flex-col justify-center">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 block mb-0.5">
-                  Remanente Libre
+              <div
+                className={`text-right rounded-2xl px-3.5 py-2 flex flex-col justify-center border ${
+                  remainingPersonalPool < 0
+                    ? "bg-rose-500/[0.1] border-rose-400/25"
+                    : "bg-indigo-500/[0.08] border-indigo-400/20"
+                }`}
+              >
+                <span
+                  className={`text-[10px] font-bold uppercase tracking-wider block mb-0.5 ${
+                    remainingPersonalPool < 0 ? "text-rose-300" : "text-indigo-300"
+                  }`}
+                >
+                  {remainingPersonalPool < 0 ? "Déficit Personal" : "Remanente Libre"}
                 </span>
                 <span
                   className={`text-lg leading-tight font-extrabold font-mono tabular-nums tracking-[-0.02em] ${
                     remainingPersonalPool < 0 ? "text-rose-400" : "text-white"
                   }`}
                 >
-                  ${Math.round(remainingPersonalPool).toLocaleString("es-AR")}
+                  {remainingPersonalPool < 0
+                    ? `-$${Math.round(Math.abs(remainingPersonalPool)).toLocaleString("es-AR")}`
+                    : `$${Math.round(remainingPersonalPool).toLocaleString("es-AR")}`}
                 </span>
                 <span className="text-[10px] text-zinc-400 font-mono tabular-nums mt-0.5">
                   de ${Math.round(totalPersonalAvailable).toLocaleString("es-AR")} disp.
@@ -1247,6 +1280,11 @@ export function PersonalDashboardView({
               {carriedOverPersonal > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-300 border border-blue-500/20 font-mono tabular-nums">
                   +${Math.round(carriedOverPersonal).toLocaleString("es-AR")} mes anterior
+                </span>
+              )}
+              {carriedOverPersonal < 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 font-mono tabular-nums">
+                  -${Math.round(Math.abs(carriedOverPersonal)).toLocaleString("es-AR")} deuda mes anterior
                 </span>
               )}
             </div>
@@ -1826,16 +1864,28 @@ export function PersonalDashboardView({
                 </span>
               </div>
 
-              <div className="bg-indigo-950/25 border border-indigo-500/25 rounded-2xl p-3.5 shadow-sm">
-                <span className="text-[11px] font-medium text-indigo-300 block">
-                  Remanente Libre
+              <div
+                className={`rounded-2xl p-3.5 shadow-sm border ${
+                  remainingPersonalPool < 0
+                    ? "bg-rose-950/25 border-rose-500/30"
+                    : "bg-indigo-950/25 border-indigo-500/25"
+                }`}
+              >
+                <span
+                  className={`text-[11px] font-medium block ${
+                    remainingPersonalPool < 0 ? "text-rose-300" : "text-indigo-300"
+                  }`}
+                >
+                  {remainingPersonalPool < 0 ? "Déficit Personal" : "Remanente Libre"}
                 </span>
                 <span
                   className={`text-xl lg:text-2xl font-bold mt-1 block font-mono tabular-nums ${
                     remainingPersonalPool < 0 ? "text-rose-400" : "text-white"
                   }`}
                 >
-                  ${Math.round(remainingPersonalPool).toLocaleString("es-AR")}
+                  {remainingPersonalPool < 0
+                    ? `-$${Math.round(Math.abs(remainingPersonalPool)).toLocaleString("es-AR")}`
+                    : `$${Math.round(remainingPersonalPool).toLocaleString("es-AR")}`}
                 </span>
                 <span className="text-[10px] text-zinc-400 font-medium block mt-0.5 font-mono tabular-nums">
                   de ${Math.round(totalPersonalAvailable).toLocaleString("es-AR")} disp.
@@ -2472,6 +2522,14 @@ export function PersonalDashboardView({
                     ${Math.round(totalPersonalAvailable).toLocaleString("es-AR")}
                   </span>
                 </div>
+                {carriedOverPersonal < 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-rose-300">Incl. deuda mes anterior:</span>
+                    <span className="font-bold text-rose-300 font-mono tabular-nums">
+                      -${Math.round(Math.abs(carriedOverPersonal)).toLocaleString("es-AR")}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-zinc-400">Total Gastado Personal:</span>
                   <span className="font-bold text-rose-300 font-mono tabular-nums">
@@ -2479,9 +2537,17 @@ export function PersonalDashboardView({
                   </span>
                 </div>
                 <div className="border-t border-white/[0.08] pt-2 flex justify-between">
-                  <span className="font-bold text-zinc-200">Remanente no gastado:</span>
-                  <span className="font-bold text-white font-mono tabular-nums text-sm">
-                    ${Math.round(remainingPersonalPool).toLocaleString("es-AR")}
+                  <span className="font-bold text-zinc-200">
+                    {personalDeficit > 0 ? "Déficit del mes (Excedido):" : "Remanente no gastado:"}
+                  </span>
+                  <span
+                    className={`font-bold font-mono tabular-nums text-sm ${
+                      personalDeficit > 0 ? "text-rose-400" : "text-white"
+                    }`}
+                  >
+                    {personalDeficit > 0
+                      ? `-$${Math.round(personalDeficit).toLocaleString("es-AR")}`
+                      : `$${Math.round(Math.max(0, remainingPersonalPool)).toLocaleString("es-AR")}`}
                   </span>
                 </div>
               </div>
@@ -2498,6 +2564,76 @@ export function PersonalDashboardView({
                     <strong className="text-indigo-300">próximo mes</strong>.
                   </p>
                 </div>
+              ) : personalDeficit > 0 ? (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setPersonalDeficitAction("CARRY_OVER_DEBT");
+                    }}
+                    className={`w-full text-left rounded-2xl p-3.5 border transition cursor-pointer ${
+                      personalDeficitAction === "CARRY_OVER_DEBT"
+                        ? "bg-rose-600/20 border-rose-400/50 shadow-sm"
+                        : "bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white flex items-center gap-2">
+                        <ArrowRight className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        Transferir deuda al próximo mes
+                      </span>
+                      <span
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          personalDeficitAction === "CARRY_OVER_DEBT"
+                            ? "bg-rose-500 border-rose-400 text-white"
+                            : "border-zinc-600"
+                        }`}
+                      >
+                        {personalDeficitAction === "CARRY_OVER_DEBT" && <Check className="w-2.5 h-2.5" />}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-300 mt-1.5 leading-relaxed">
+                      Al cargar tu sueldo del próximo mes, se descontarán{" "}
+                      <strong className="text-rose-300 font-mono tabular-nums">
+                        ${Math.round(personalDeficit).toLocaleString("es-AR")}
+                      </strong>{" "}
+                      automáticamente como un consumo de deuda.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setPersonalDeficitAction("ABSORB");
+                    }}
+                    className={`w-full text-left rounded-2xl p-3.5 border transition cursor-pointer ${
+                      personalDeficitAction === "ABSORB"
+                        ? "bg-zinc-700/40 border-zinc-400/50 shadow-sm"
+                        : "bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white flex items-center gap-2">
+                        <Check className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                        Absorber e iniciar en $0
+                      </span>
+                      <span
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          personalDeficitAction === "ABSORB"
+                            ? "bg-zinc-200 border-white text-zinc-900"
+                            : "border-zinc-600"
+                        }`}
+                      >
+                        {personalDeficitAction === "ABSORB" && <Check className="w-2.5 h-2.5" />}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 mt-1.5 leading-relaxed">
+                      El próximo mes iniciará limpio con el {Math.round(personalRate * 100)}% de tu sueldo nuevo, sin arrastrar esta deuda.
+                    </p>
+                  </button>
+                </div>
               ) : (
                 <div className="bg-zinc-900/60 border border-white/[0.08] rounded-2xl p-4 text-xs text-zinc-400">
                   Utilizaste la totalidad de tu presupuesto del mes. El próximo mes iniciará con el {Math.round(personalRate * 100)}% de tu sueldo nuevo.
@@ -2509,7 +2645,11 @@ export function PersonalDashboardView({
               <button
                 onClick={handleClosePersonalMonth}
                 disabled={isProcessing}
-                className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 active:scale-[0.98] transition cursor-pointer"
+                className={`w-full py-3.5 rounded-2xl disabled:opacity-50 text-white font-bold text-xs shadow-lg flex items-center justify-center gap-2 active:scale-[0.98] transition cursor-pointer ${
+                  personalDeficit > 0 && personalDeficitAction === "CARRY_OVER_DEBT"
+                    ? "bg-rose-600 hover:bg-rose-500 shadow-rose-600/30"
+                    : "bg-indigo-600 hover:bg-indigo-500 shadow-indigo-600/30"
+                }`}
               >
                 <Lock className="w-4 h-4" />
                 <span>Confirmar Cierre Personal</span>

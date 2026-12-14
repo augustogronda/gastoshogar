@@ -915,7 +915,17 @@ export function DesktopDashboard({
                         ${Math.round(poolSummary.totalAvailablePool).toLocaleString("es-AR")}
                       </span>
                       <span className="text-[11px] text-zinc-400 mt-0.5 block font-medium">
-                        Aporte común ({hogarPct}%)
+                        {poolSummary.carriedOverBalance < 0 ? (
+                          <span className="text-rose-300 font-mono tabular-nums">
+                            Incl. -${Math.round(Math.abs(poolSummary.carriedOverBalance)).toLocaleString("es-AR")} deuda mes ant.
+                          </span>
+                        ) : poolSummary.carriedOverBalance > 0 ? (
+                          <span className="text-blue-300 font-mono tabular-nums">
+                            Incl. +${Math.round(poolSummary.carriedOverBalance).toLocaleString("es-AR")} mes ant.
+                          </span>
+                        ) : (
+                          `Aporte común (${hogarPct}%)`
+                        )}
                       </span>
                     </div>
                   </div>
@@ -940,13 +950,27 @@ export function DesktopDashboard({
                     </div>
                   </div>
 
-                  {/* KPI 3: Remanente Libre */}
-                  <div className="super-card rounded-2xl p-4 flex flex-col justify-between border-blue-500/20 bg-blue-950/20">
+                  {/* KPI 3: Remanente Libre / Déficit */}
+                  <div
+                    className={`super-card rounded-2xl p-4 flex flex-col justify-between ${
+                      poolSummary.remainingPool < 0
+                        ? "border-rose-500/30 bg-rose-950/20"
+                        : "border-blue-500/20 bg-blue-950/20"
+                    }`}
+                  >
                     <div className="flex items-center justify-between text-zinc-400 mb-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-blue-300">
-                        Remanente Libre
+                      <span
+                        className={`text-[11px] font-bold uppercase tracking-wider ${
+                          poolSummary.remainingPool < 0 ? "text-rose-300" : "text-blue-300"
+                        }`}
+                      >
+                        {poolSummary.remainingPool < 0 ? "Déficit del Mes" : "Remanente Libre"}
                       </span>
-                      <Sparkles className="w-4 h-4 text-blue-400" />
+                      <Sparkles
+                        className={`w-4 h-4 ${
+                          poolSummary.remainingPool < 0 ? "text-rose-400" : "text-blue-400"
+                        }`}
+                      />
                     </div>
                     <div>
                       <span
@@ -954,10 +978,16 @@ export function DesktopDashboard({
                           poolSummary.remainingPool < 0 ? "text-rose-400" : "text-white"
                         }`}
                       >
-                        ${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}
+                        {poolSummary.remainingPool < 0
+                          ? `-$${Math.round(Math.abs(poolSummary.remainingPool)).toLocaleString("es-AR")}`
+                          : `$${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}`}
                       </span>
-                      <span className="text-[11px] text-blue-200/80 mt-0.5 block font-medium">
-                        {poolSummary.remainingPool >= 0 ? "Disponible para invertir" : "Déficit mensual"}
+                      <span
+                        className={`text-[11px] mt-0.5 block font-medium ${
+                          poolSummary.remainingPool < 0 ? "text-rose-200/80" : "text-blue-200/80"
+                        }`}
+                      >
+                        {poolSummary.remainingPool >= 0 ? "Disponible para invertir" : "Excedido del presupuesto"}
                       </span>
                     </div>
                   </div>

@@ -619,22 +619,48 @@ export function IPadDashboard({
                           ${Math.round(poolSummary.totalExpenses).toLocaleString("es-AR")}
                         </span>
                       </div>
-                      <div className="text-right bg-blue-500/[0.08] border border-blue-400/20 rounded-2xl px-3 py-2 flex flex-col justify-center">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-blue-300 block mb-0.5">
-                          Remanente Libre
+                      <div
+                        className={`text-right rounded-2xl px-3 py-2 flex flex-col justify-center border ${
+                          poolSummary.remainingPool < 0
+                            ? "bg-rose-500/[0.1] border-rose-400/25"
+                            : "bg-blue-500/[0.08] border-blue-400/20"
+                        }`}
+                      >
+                        <span
+                          className={`text-[10px] font-bold uppercase tracking-wider block mb-0.5 ${
+                            poolSummary.remainingPool < 0 ? "text-rose-300" : "text-blue-300"
+                          }`}
+                        >
+                          {poolSummary.remainingPool < 0 ? "Déficit del Mes" : "Remanente Libre"}
                         </span>
                         <span
                           className={`text-base font-extrabold font-mono tabular-nums ${
                             poolSummary.remainingPool < 0 ? "text-rose-400" : "text-white"
                           }`}
                         >
-                          ${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}
+                          {poolSummary.remainingPool < 0
+                            ? `-$${Math.round(Math.abs(poolSummary.remainingPool)).toLocaleString("es-AR")}`
+                            : `$${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}`}
                         </span>
                         <span className="text-[9px] text-zinc-400 font-mono tabular-nums mt-0.5">
                           de ${Math.round(poolSummary.totalAvailablePool).toLocaleString("es-AR")} disp.
                         </span>
                       </div>
                     </div>
+
+                    {poolSummary.carriedOverBalance !== 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 mb-2.5 text-[10px] font-medium">
+                        {poolSummary.carriedOverBalance > 0 ? (
+                          <span className="px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-300 border border-blue-500/20 font-mono tabular-nums">
+                            +${Math.round(poolSummary.carriedOverBalance).toLocaleString("es-AR")} mes anterior
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 font-mono tabular-nums">
+                            -${Math.round(Math.abs(poolSummary.carriedOverBalance)).toLocaleString("es-AR")} deuda mes anterior
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     {/* Barra de progreso */}
                     <div className="w-full bg-zinc-800/80 h-2 rounded-full overflow-hidden p-0.5 border border-white/[0.08]">

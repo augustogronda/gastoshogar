@@ -33,6 +33,7 @@ import {
   Search,
   CheckSquare,
   ArrowLeftRight,
+  AlertCircle,
 } from "./ui/icons";
 import { forceCheckAppUpdate } from "./AppUpdateChecker";
 import currentAppVersion from "../../public/version.json";
@@ -305,6 +306,7 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
   const [isCloseModalOpen, setIsCloseModalOpen] = useState(false);
   const [memberCloseActions, setMemberCloseActions] = useState<Record<string, "INVEST_FCI" | "CARRY_OVER">>({});
   const [legacyCarryOverAction, setLegacyCarryOverAction] = useState<"INVEST_FCI" | "CARRY_OVER">("CARRY_OVER");
+  const [deficitCloseAction, setDeficitCloseAction] = useState<"CARRY_OVER_DEBT" | "ABSORB">("CARRY_OVER_DEBT");
   const [isProcessingClose, setIsProcessingClose] = useState(false);
   const [selectedExpense, setSelectedExpense] = useState<EditableExpense | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
@@ -742,6 +744,7 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
       const result = await closeMonthAction(period.id, {
         memberActions: resolvedMemberActions,
         surplusAction: resolvedLegacyAction,
+        deficitAction: deficitCloseAction,
         fundId: investmentFund?.id,
       });
 
@@ -763,7 +766,12 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
       setIsCloseModalOpen(false);
       router.refresh();
 
-      if (result.investedNow > 0 && result.carryOverForNextMonth > 0) {
+      if (result.debtCarriedOver && result.debtCarriedOver > 0) {
+        showToast(
+          `${monthLabel} cerrado • Deuda de $${Math.round(result.debtCarriedOver).toLocaleString("es-AR")} transferida a ${nextMonthName}`,
+          "success"
+        );
+      } else if (result.investedNow > 0 && result.carryOverForNextMonth > 0) {
         showToast(
           `${monthLabel} cerrado • $${Math.round(result.investedNow).toLocaleString("es-AR")} al FCI y +$${Math.round(result.carryOverForNextMonth).toLocaleString("es-AR")} a ${nextMonthName}`,
           "success"
@@ -793,7 +801,7 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
       isOpen: true,
       type: "reopenMonth",
       title: `¿Reabrir ${monthLabel} ${currentYear}?`,
-      description: "Si se trasladó saldo remanente al mes siguiente, será restablecido si dicho mes sigue abierto.",
+      description: "Si se trasladó saldo remanente o deuda al mes siguiente, será restablecido si dicho mes sigue abierto.",
     });
   };
 
@@ -808,13 +816,13 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
     const updatedExpenses = period.expenses.filter((e) => e.id !== id);
 
     const newTotalExpenses = Math.max(0, dashboardData.poolSummary.totalExpenses - deletedAmount);
-    const newRemainingPool = Math.max(
-      0,
-      dashboardData.poolSummary.totalAvailablePool - newTotalExpenses - dashboardData.poolSummary.investedInFCI
-    );
+    const newRemainingPool =
+      dashboardData.poolSummary.totalAvailablePool - newTotalExpenses - dashboardData.poolSummary.investedInFCI;
     const newBurnRatePct =
       dashboardData.poolSummary.totalAvailablePool > 0
         ? (newTotalExpenses / dashboardData.poolSummary.totalAvailablePool) * 100
+        : newTotalExpenses > 0 || dashboardData.poolSummary.carriedOverBalance < 0
+        ? 100
         : 0;
 
     const updatedMemberBalances = dashboardData.poolSummary.memberBalances.map((mb) => {
@@ -871,13 +879,13 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
     const updatedExpenses = period.expenses.filter((e) => e.id !== id);
 
     const newTotalExpenses = Math.max(0, dashboardData.poolSummary.totalExpenses - deletedAmount);
-    const newRemainingPool = Math.max(
-      0,
-      dashboardData.poolSummary.totalAvailablePool - newTotalExpenses - dashboardData.poolSummary.investedInFCI
-    );
+    const newRemainingPool =
+      dashboardData.poolSummary.totalAvailablePool - newTotalExpenses - dashboardData.poolSummary.investedInFCI;
     const newBurnRatePct =
       dashboardData.poolSummary.totalAvailablePool > 0
         ? (newTotalExpenses / dashboardData.poolSummary.totalAvailablePool) * 100
+        : newTotalExpenses > 0 || dashboardData.poolSummary.carriedOverBalance < 0
+        ? 100
         : 0;
 
     const updatedMemberBalances = dashboardData.poolSummary.memberBalances.map((mb) => {
@@ -930,9 +938,13 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
               ...curr.personalData,
               expenses: nextPersonalExpenses,
               totalPersonalExpenses,
-              remainingPersonalPool: Math.max(0, totalPersonalAvailable - totalPersonalExpenses),
+              remainingPersonalPool: totalPersonalAvailable - totalPersonalExpenses,
               personalBurnRatePct:
-                totalPersonalAvailable > 0 ? (totalPersonalExpenses / totalPersonalAvailable) * 100 : 0,
+                totalPersonalAvailable > 0
+                  ? (totalPersonalExpenses / totalPersonalAvailable) * 100
+                  : totalPersonalExpenses > 0
+                  ? 100
+                  : 0,
             },
           };
           dataCacheRef.current.set(cacheKey, nextState);
@@ -972,9 +984,13 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
               ...curr.personalData,
               expenses: nextPersonalExpenses,
               totalPersonalExpenses,
-              remainingPersonalPool: Math.max(0, totalPersonalAvailable - totalPersonalExpenses),
+              remainingPersonalPool: totalPersonalAvailable - totalPersonalExpenses,
               personalBurnRatePct:
-                totalPersonalAvailable > 0 ? (totalPersonalExpenses / totalPersonalAvailable) * 100 : 0,
+                totalPersonalAvailable > 0
+                  ? (totalPersonalExpenses / totalPersonalAvailable) * 100
+                  : totalPersonalExpenses > 0
+                  ? 100
+                  : 0,
             },
           };
           dataCacheRef.current.set(cacheKey, nextState);
@@ -992,9 +1008,13 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
       if (!curr.personalData) return curr;
       const totalPersonalExpenses = updatedPersonalExpenses.reduce((acc, e) => acc + e.amount, 0);
       const totalPersonalAvailable = curr.personalData.totalPersonalAvailable || 0;
-      const remainingPersonalPool = Math.max(0, totalPersonalAvailable - totalPersonalExpenses);
+      const remainingPersonalPool = totalPersonalAvailable - totalPersonalExpenses;
       const personalBurnRatePct =
-        totalPersonalAvailable > 0 ? (totalPersonalExpenses / totalPersonalAvailable) * 100 : 0;
+        totalPersonalAvailable > 0
+          ? (totalPersonalExpenses / totalPersonalAvailable) * 100
+          : totalPersonalExpenses > 0 || (curr.personalData.carriedOverPersonal ?? 0) < 0
+          ? 100
+          : 0;
 
       const nextState = {
         ...curr,
@@ -1084,11 +1104,13 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
 
     // 1. IMPACTO INMEDIATO EN CACHÉ Y ESTADO LOCAL (0ms de latencia)
     const newTotalExpenses = dashboardData.poolSummary.totalExpenses + data.amount;
-    const newRemainingPool = Math.max(0, dashboardData.poolSummary.remainingPool - data.amount);
+    const newRemainingPool = dashboardData.poolSummary.remainingPool - data.amount;
     const totalCommittedOrSpent = newTotalExpenses + (dashboardData.poolSummary.investedInFCI || 0);
     const newBurnRate =
       dashboardData.poolSummary.totalAvailablePool > 0
         ? (totalCommittedOrSpent / dashboardData.poolSummary.totalAvailablePool) * 100
+        : totalCommittedOrSpent > 0 || dashboardData.poolSummary.carriedOverBalance < 0
+        ? 100
         : 0;
 
     const updatedMemberBalances = dashboardData.poolSummary.memberBalances.map((mb) => {
@@ -1941,16 +1963,28 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                         ${Math.round(poolSummary.totalExpenses).toLocaleString("es-AR")}
                       </span>
                     </div>
-                    <div className="text-right bg-blue-500/[0.08] border border-blue-400/20 rounded-2xl px-3.5 py-2 flex flex-col justify-center">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-blue-300 block mb-0.5">
-                        Remanente Libre
+                    <div
+                      className={`text-right rounded-2xl px-3.5 py-2 flex flex-col justify-center border ${
+                        poolSummary.remainingPool < 0
+                          ? "bg-rose-500/[0.1] border-rose-400/25"
+                          : "bg-blue-500/[0.08] border-blue-400/20"
+                      }`}
+                    >
+                      <span
+                        className={`text-[10px] font-bold uppercase tracking-wider block mb-0.5 ${
+                          poolSummary.remainingPool < 0 ? "text-rose-300" : "text-blue-300"
+                        }`}
+                      >
+                        {poolSummary.remainingPool < 0 ? "Déficit del Mes" : "Remanente Libre"}
                       </span>
                       <span
                         className={`text-lg leading-tight font-extrabold font-mono tabular-nums tracking-[-0.02em] ${
                           poolSummary.remainingPool < 0 ? "text-rose-400" : "text-white"
                         }`}
                       >
-                        ${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}
+                        {poolSummary.remainingPool < 0
+                          ? `-$${Math.round(Math.abs(poolSummary.remainingPool)).toLocaleString("es-AR")}`
+                          : `$${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}`}
                       </span>
                       <span className="text-[10px] text-zinc-400 font-mono tabular-nums mt-0.5">
                         de ${Math.round(poolSummary.totalAvailablePool).toLocaleString("es-AR")} disp.
@@ -1958,14 +1992,19 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                     </div>
                   </div>
 
-                  {/* Sub-desglose si hay saldo arrastrado, invertido o retiros del FCI */}
-                  {(poolSummary.carriedOverBalance > 0 ||
+                  {/* Sub-desglose si hay saldo arrastrado, deuda transferida, invertido o retiros del FCI */}
+                  {(poolSummary.carriedOverBalance !== 0 ||
                     poolSummary.investedInFCI > 0 ||
                     (poolSummary.fciWithdrawnToPool ?? 0) > 0) && (
                     <div className="flex flex-wrap items-center gap-1.5 mb-3 text-[10px] font-medium">
                       {poolSummary.carriedOverBalance > 0 && (
                         <span className="px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-300 border border-blue-500/20 font-mono tabular-nums">
                           +${Math.round(poolSummary.carriedOverBalance).toLocaleString("es-AR")} mes anterior (100% disp.)
+                        </span>
+                      )}
+                      {poolSummary.carriedOverBalance < 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 font-mono tabular-nums">
+                          -${Math.round(Math.abs(poolSummary.carriedOverBalance)).toLocaleString("es-AR")} deuda mes anterior
                         </span>
                       )}
                       {!!poolSummary.fciWithdrawnToPool && poolSummary.fciWithdrawnToPool > 0 && (
@@ -3032,6 +3071,14 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                         </span>
                       </div>
                     )}
+                    {poolSummary.carriedOverBalance < 0 && (
+                      <div className="flex justify-between items-center text-xs">
+                        <span className="text-rose-300 font-medium">Deuda arrastrada mes anterior:</span>
+                        <span className="font-bold text-rose-300 font-mono tabular-nums">
+                          -${Math.round(Math.abs(poolSummary.carriedOverBalance)).toLocaleString("es-AR")}
+                        </span>
+                      </div>
+                    )}
                     {(poolSummary.fciWithdrawnToPool ?? 0) > 0 && (
                       <div className="flex justify-between items-center text-xs">
                         <span className="text-amber-300 font-medium">Retiro de FCI inyectado:</span>
@@ -3055,9 +3102,19 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                       </div>
                     )}
                     <div className="border-t border-white/[0.08] pt-2 flex justify-between items-center">
-                      <span className="text-xs font-bold text-zinc-200">Remanente total del mes:</span>
-                      <span className="text-base font-extrabold text-emerald-400 font-mono tabular-nums">
-                        ${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}
+                      <span className="text-xs font-bold text-zinc-200">
+                        {closeBreakdown.totalDeficit > 0
+                          ? "Déficit total del mes (Excedido):"
+                          : "Remanente total del mes:"}
+                      </span>
+                      <span
+                        className={`text-base font-extrabold font-mono tabular-nums ${
+                          closeBreakdown.totalDeficit > 0 ? "text-rose-400" : "text-emerald-400"
+                        }`}
+                      >
+                        {closeBreakdown.totalDeficit > 0
+                          ? `-$${Math.round(closeBreakdown.totalDeficit).toLocaleString("es-AR")}`
+                          : `$${Math.round(poolSummary.remainingPool).toLocaleString("es-AR")}`}
                       </span>
                     </div>
                   </div>
@@ -3115,6 +3172,8 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                                     Gastó ${Math.round(m.outOfPocketPaid).toLocaleString("es-AR")} de ${Math.round(m.committedAmount).toLocaleString("es-AR")}
                                     {m.carriedOverAmount > 0
                                       ? ` (incl. +$${Math.round(m.carriedOverAmount).toLocaleString("es-AR")} ant.)`
+                                      : m.carriedOverAmount < 0
+                                      ? ` (incl. -$${Math.round(Math.abs(m.carriedOverAmount)).toLocaleString("es-AR")} deuda ant.)`
                                       : ""}
                                   </span>
                                 </div>
@@ -3268,6 +3327,122 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                         )}
                       </div>
                     </div>
+                  ) : closeBreakdown.totalDeficit > 0 ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
+                          <AlertCircle className="w-3.5 h-3.5 text-rose-400" />
+                          Presupuesto excedido
+                        </span>
+                      </div>
+
+                      {/* Desglose de deuda por integrante */}
+                      <div className="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-3.5 space-y-2">
+                        <p className="text-xs text-rose-100 leading-relaxed">
+                          Se gastaron{" "}
+                          <strong className="text-rose-300 font-mono tabular-nums">
+                            ${Math.round(closeBreakdown.totalDeficit).toLocaleString("es-AR")}
+                          </strong>{" "}
+                          por encima del presupuesto disponible de {monthLabel}.
+                        </p>
+
+                        {closeBreakdown.members.some((m) => m.debtToCarryOver > 0) && (
+                          <div className="pt-2 border-t border-rose-500/20 space-y-1">
+                            {closeBreakdown.members
+                              .filter((m) => m.debtToCarryOver > 0)
+                              .map((m) => (
+                                <div key={m.userId} className="flex items-center justify-between text-[11px]">
+                                  <span className="text-zinc-300 font-medium">
+                                    Excedente de <strong className="text-white">{m.name}</strong>
+                                  </span>
+                                  <span className="font-bold text-rose-300 font-mono tabular-nums">
+                                    -${Math.round(m.debtToCarryOver).toLocaleString("es-AR")}
+                                  </span>
+                                </div>
+                              ))}
+                            {closeBreakdown.unassignedDeficit > 0 && (
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="text-zinc-300 font-medium">Excedente fondo común</span>
+                                <span className="font-bold text-rose-300 font-mono tabular-nums">
+                                  -${Math.round(closeBreakdown.unassignedDeficit).toLocaleString("es-AR")}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Selector de acción para la deuda */}
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic(8);
+                            setDeficitCloseAction("CARRY_OVER_DEBT");
+                          }}
+                          className={`w-full text-left rounded-2xl p-3.5 border transition cursor-pointer ${
+                            deficitCloseAction === "CARRY_OVER_DEBT"
+                              ? "bg-rose-600/20 border-rose-400/50 shadow-sm"
+                              : "bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.06]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-white flex items-center gap-2">
+                              <ArrowRight className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                              Transferir deuda a {nextMonthName}
+                            </span>
+                            <span
+                              className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                deficitCloseAction === "CARRY_OVER_DEBT"
+                                  ? "bg-rose-500 border-rose-400 text-white"
+                                  : "border-zinc-600"
+                              }`}
+                            >
+                              {deficitCloseAction === "CARRY_OVER_DEBT" && <Check className="w-2.5 h-2.5" />}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-zinc-300 mt-1.5 leading-relaxed">
+                            Al cargar el sueldo de {nextMonthName}, se descontarán{" "}
+                            <strong className="text-rose-300 font-mono tabular-nums">
+                              ${Math.round(closeBreakdown.totalDeficit).toLocaleString("es-AR")}
+                            </strong>{" "}
+                            automáticamente para compensar este saldo como un consumo de deuda.
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic(8);
+                            setDeficitCloseAction("ABSORB");
+                          }}
+                          className={`w-full text-left rounded-2xl p-3.5 border transition cursor-pointer ${
+                            deficitCloseAction === "ABSORB"
+                              ? "bg-zinc-700/40 border-zinc-400/50 shadow-sm"
+                              : "bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.06]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-white flex items-center gap-2">
+                              <Check className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                              Absorber e iniciar {nextMonthName} en $0
+                            </span>
+                            <span
+                              className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                deficitCloseAction === "ABSORB"
+                                  ? "bg-zinc-200 border-white text-zinc-900"
+                                  : "border-zinc-600"
+                              }`}
+                            >
+                              {deficitCloseAction === "ABSORB" && <Check className="w-2.5 h-2.5" />}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-zinc-400 mt-1.5 leading-relaxed">
+                            El exceso se cubrió por fuera del presupuesto. {nextMonthName} iniciará limpio solo con los sueldos nuevos.
+                          </p>
+                        </button>
+                      </div>
+                    </div>
                   ) : (
                     <div className="bg-zinc-900/60 border border-white/[0.08] rounded-2xl p-4 text-xs text-zinc-300 flex items-start gap-3">
                       <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -3284,7 +3459,9 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                     onClick={handleCloseMonth}
                     disabled={isProcessingClose}
                     className={`w-full py-3.5 rounded-2xl disabled:opacity-50 text-white font-bold text-xs shadow-lg flex items-center justify-center gap-2 active:scale-[0.98] transition border cursor-pointer ${
-                      totalToFCI > 0 && totalCarryOver === 0
+                      closeBreakdown.totalDeficit > 0 && deficitCloseAction === "CARRY_OVER_DEBT"
+                        ? "bg-rose-600 hover:bg-rose-500 shadow-rose-600/30 border-rose-400/20"
+                        : totalToFCI > 0 && totalCarryOver === 0
                         ? "bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/30 border-emerald-400/20"
                         : totalCarryOver > 0 && totalToFCI === 0
                         ? "bg-blue-600 hover:bg-blue-500 shadow-blue-600/30 border-blue-400/20"
@@ -3346,13 +3523,13 @@ export function DashboardClient({ initialData }: DashboardClientProps) {
                 : e
             );
             const newTotalExpenses = Math.max(0, curr.poolSummary.totalExpenses + diff);
-            const newRemainingPool = Math.max(
-              0,
-              curr.poolSummary.totalAvailablePool - newTotalExpenses - curr.poolSummary.investedInFCI
-            );
+            const newRemainingPool =
+              curr.poolSummary.totalAvailablePool - newTotalExpenses - curr.poolSummary.investedInFCI;
             const newBurnRatePct =
               curr.poolSummary.totalAvailablePool > 0
                 ? (newTotalExpenses / curr.poolSummary.totalAvailablePool) * 100
+                : newTotalExpenses > 0 || curr.poolSummary.carriedOverBalance < 0
+                ? 100
                 : 0;
             const nextState = {
               ...curr,

@@ -189,6 +189,7 @@ export async function getGemFinancialStatus(yearParam?: number, monthParam?: num
       name: u.name,
       salary: incomeRecord?.amount ?? 0,
       contributionPct: incomeRecord?.contributionPct ?? 0.60,
+      carriedOverAmount: incomeRecord?.carriedOverAmount ?? 0,
       outOfPocketPaid: outOfPocketByUser[u.id] ?? 0,
     };
   });
@@ -239,7 +240,7 @@ export async function getGemFinancialStatus(yearParam?: number, monthParam?: num
         carriedOverBalance: pIncome?.carriedOverBalance || 0,
         totalAvailablePersonal: personalPool,
         totalPersonalExpenses,
-        remainingPersonal: Math.max(0, personalPool - totalPersonalExpenses),
+        remainingPersonal: personalPool - totalPersonalExpenses,
         expensesCount: pExpenses.length,
         recentExpenses: pExpenses.slice(0, 5).map((e) => ({
           id: e.id,

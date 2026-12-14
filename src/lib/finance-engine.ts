@@ -53,7 +53,8 @@ export function calculateMonthlyPool(
   const memberContributions: MemberContribution[] = members.map((m) => {
     const pct = m.contributionPct ?? 0.60;
     const salaryCommitted = m.salary * pct;
-    const carriedOverAmount = Math.max(0, m.carriedOverAmount ?? 0);
+    // Puede ser positivo (saldo a favor del mes anterior) o negativo (deuda transferida del mes anterior)
+    const carriedOverAmount = m.carriedOverAmount ?? 0;
     return {
       userId: m.userId,
       name: m.name,
@@ -69,20 +70,25 @@ export function calculateMonthlyPool(
   const totalSalaries = memberContributions.reduce((acc, m) => acc + m.salary, 0);
   const salaryPool = memberContributions.reduce((acc, m) => acc + m.salaryCommitted, 0);
   const totalMemberCarriedOver = memberContributions.reduce((acc, m) => acc + m.carriedOverAmount, 0);
-  const carriedOverBalance = Math.max(0, legacyCarriedOverBalance) + totalMemberCarriedOver;
+  const carriedOverBalance = (legacyCarriedOverBalance || 0) + totalMemberCarriedOver;
 
-  // Fondo disponible total = 60% de este mes + saldo acumulado (100% sin regla del 60%) + retiros inyectados al mes
+  // Fondo disponible total = 60% de este mes + saldo acumulado (o - deuda transferida) + retiros inyectados al mes
   const totalAvailablePool = salaryPool + carriedOverBalance + Math.max(0, fciWithdrawnToPool);
 
   const totalOutOfPocket = memberContributions.reduce((acc, m) => acc + m.outOfPocketPaid, 0);
   const totalExpenses = totalOutOfPocket + poolExpensesPaidFromCommonFund;
 
-  // Si ya se invirtió en FCI, ese dinero ya NO está como saldo disponible del mes
-  const remainingPool = Math.max(0, totalAvailablePool - totalExpenses - investedInFCI);
+  // Si se gastó más que el fondo disponible, remainingPool es negativo (déficit mensual)
+  const remainingPool = totalAvailablePool - totalExpenses - investedInFCI;
 
   // Tasa de uso del fondo (gastos + lo ya invertido)
   const totalCommittedOrSpent = totalExpenses + investedInFCI;
-  const burnRatePct = totalAvailablePool > 0 ? (totalCommittedOrSpent / totalAvailablePool) * 100 : 0;
+  const burnRatePct =
+    totalAvailablePool > 0
+      ? (totalCommittedOrSpent / totalAvailablePool) * 100
+      : totalCommittedOrSpent > 0 || carriedOverBalance < 0
+      ? 100
+      : 0;
 
   // Calculamos balances individuales
   const memberBalances = memberContributions.map((m) => {
@@ -125,10 +131,13 @@ export interface MonthCloseMemberLiquidation {
   outOfPocketPaid: number;
   individualRemaining: number; // committedAmount - outOfPocketPaid
   toLiquidateToFCI: number; // Monto >= 0 que le corresponde liquidar al FCI o pasar al mes siguiente
+  debtToCarryOver: number; // Monto >= 0 de deuda atribuible a esta persona si el mes cerró con déficit
 }
 
 export interface MonthCloseBreakdown {
   totalToLiquidate: number;
+  totalDeficit: number; // Monto >= 0 si se gastó más que el presupuesto disponible
+  unassignedDeficit: number; // Déficit común/legado no atribuible a una persona específica
   members: MonthCloseMemberLiquidation[];
   compensation: {
     fromUserId: string;
@@ -142,7 +151,7 @@ export interface MonthCloseBreakdown {
 
 /**
  * Calcula cuánto debe liquidar cada integrante al Fondo de Inversión al cerrar el mes,
- * contemplando si alguno se excedió de su aporte comprometido o si hay saldo acumulado previo.
+ * o qué deuda corresponde arrastrar al mes siguiente si se gastó más que el presupuesto disponible.
  */
 export function calculateMonthCloseBreakdown(
   poolSummary: {
@@ -157,8 +166,11 @@ export function calculateMonthCloseBreakdown(
     }>;
   }
 ): MonthCloseBreakdown {
-  const remainingPool = Math.max(0, poolSummary.remainingPool || 0);
-  const baseMembers = poolSummary.memberBalances.map((m) => ({
+  const rawRemaining = poolSummary.remainingPool || 0;
+  const remainingPool = Math.max(0, rawRemaining);
+  const totalDeficit = rawRemaining < -0.5 ? Math.abs(rawRemaining) : 0;
+
+  const baseMembers: MonthCloseMemberLiquidation[] = poolSummary.memberBalances.map((m) => ({
     userId: m.userId,
     name: m.name,
     salaryCommitted: m.salaryCommitted ?? m.committedAmount,
@@ -167,11 +179,14 @@ export function calculateMonthCloseBreakdown(
     outOfPocketPaid: m.outOfPocketPaid,
     individualRemaining: m.committedAmount - m.outOfPocketPaid,
     toLiquidateToFCI: 0,
+    debtToCarryOver: 0,
   }));
 
   if (baseMembers.length === 0) {
     return {
       totalToLiquidate: remainingPool,
+      totalDeficit,
+      unassignedDeficit: totalDeficit,
       members: [],
       compensation: null,
       fromPreviousCarryOver: remainingPool,
@@ -183,7 +198,72 @@ export function calculateMonthCloseBreakdown(
 
   let compensation: MonthCloseBreakdown["compensation"] = null;
   let fromPreviousCarryOver = 0;
+  let unassignedDeficit = 0;
 
+  // Caso 1: El mes cerró con DÉFICIT (se gastó más del presupuesto disponible)
+  if (totalDeficit > 0) {
+    if (overspent.length === 1 && underspent.length === 1) {
+      const over = overspent[0];
+      const under = underspent[0];
+      const overAmt = Math.abs(over.individualRemaining);
+      const compAmt = Math.min(overAmt, under.individualRemaining);
+
+      if (compAmt >= 1) {
+        compensation = {
+          fromUserId: under.userId,
+          fromName: under.name,
+          toUserId: over.userId,
+          toName: over.name,
+          amount: compAmt,
+        };
+      }
+
+      const uncoveredDeficit = Math.max(0, overAmt - compAmt);
+      over.debtToCarryOver = Math.min(totalDeficit, uncoveredDeficit);
+      unassignedDeficit = Math.max(0, totalDeficit - over.debtToCarryOver);
+    } else if (overspent.length > 0 && underspent.length === 0) {
+      const sumOver = overspent.reduce((acc, m) => acc + Math.abs(m.individualRemaining), 0);
+      if (sumOver >= totalDeficit && sumOver > 0) {
+        for (const m of overspent) {
+          m.debtToCarryOver = totalDeficit * (Math.abs(m.individualRemaining) / sumOver);
+        }
+        unassignedDeficit = 0;
+      } else {
+        for (const m of overspent) {
+          m.debtToCarryOver = Math.abs(m.individualRemaining);
+        }
+        unassignedDeficit = Math.max(0, totalDeficit - sumOver);
+      }
+    } else if (overspent.length > 0) {
+      // Caso general (ej. >2 integrantes): asignar proporcionalmente a quienes se excedieron
+      const sumOver = overspent.reduce((acc, m) => acc + Math.abs(m.individualRemaining), 0);
+      if (sumOver > 0) {
+        for (const m of overspent) {
+          m.debtToCarryOver = totalDeficit * (Math.abs(m.individualRemaining) / sumOver);
+        }
+      } else {
+        unassignedDeficit = totalDeficit;
+      }
+    } else {
+      // Ningún integrante se excedió individualmente (déficit proveniente de gastos del fondo común o deuda previa)
+      unassignedDeficit = totalDeficit;
+    }
+
+    if (unassignedDeficit < 1) {
+      unassignedDeficit = 0;
+    }
+
+    return {
+      totalToLiquidate: 0,
+      totalDeficit,
+      unassignedDeficit,
+      members: baseMembers,
+      compensation,
+      fromPreviousCarryOver: 0,
+    };
+  }
+
+  // Caso 2: El mes cerró equilibrado o con REMANENTE POSITIVO
   if (overspent.length === 1 && underspent.length === 1) {
     const over = overspent[0];
     const under = underspent[0];
@@ -234,6 +314,8 @@ export function calculateMonthCloseBreakdown(
 
   return {
     totalToLiquidate: remainingPool,
+    totalDeficit: 0,
+    unassignedDeficit: 0,
     members: baseMembers,
     compensation,
     fromPreviousCarryOver,

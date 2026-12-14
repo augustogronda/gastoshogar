@@ -138,6 +138,14 @@ export function PersonalIncomeModal({
                 </span>
               </div>
             )}
+            {carriedOverPersonal < 0 && (
+              <div className="flex justify-between items-center text-xs text-rose-300">
+                <span>- Deuda arrastrada mes anterior:</span>
+                <span className="font-bold font-mono tabular-nums">
+                  -${Math.round(Math.abs(carriedOverPersonal)).toLocaleString("es-AR")}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Campo de Ingreso Extra / Bonos */}

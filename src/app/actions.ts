@@ -472,10 +472,13 @@ export async function getDashboardData(targetYear?: number, targetMonth?: number
     const totalPersonalAvailable = basePersonalSalary + extraIncome + carriedOverPersonal;
 
     const totalPersonalExpenses = personalExpenses.reduce((acc, e) => acc + e.amount, 0);
-    const remainingPersonalPool = Math.max(0, totalPersonalAvailable - totalPersonalExpenses);
-    const personalBurnRatePct = totalPersonalAvailable > 0
-      ? (totalPersonalExpenses / totalPersonalAvailable) * 100
-      : 0;
+    const remainingPersonalPool = totalPersonalAvailable - totalPersonalExpenses;
+    const personalBurnRatePct =
+      totalPersonalAvailable > 0
+        ? (totalPersonalExpenses / totalPersonalAvailable) * 100
+        : totalPersonalExpenses > 0 || carriedOverPersonal < 0
+        ? 100
+        : 0;
 
     const activePersonalInstallments = personalRecurringExpenses.map((rec) => {
       const monthsElapsed = (year - rec.startYear) * 12 + (month - rec.startMonth);
@@ -1114,6 +1117,7 @@ export async function closeMonthAction(
   options?: {
     memberActions?: Record<string, "CARRY_OVER" | "INVEST_FCI">;
     surplusAction?: "CARRY_OVER" | "INVEST_FCI";
+    deficitAction?: "CARRY_OVER_DEBT" | "ABSORB";
     fundId?: string;
   }
 ) {
@@ -1176,33 +1180,52 @@ export async function closeMonthAction(
   );
 
   const breakdown = calculateMonthCloseBreakdown(poolSummary);
-  const uninvestedSurplus = poolSummary.remainingPool;
+  const uninvestedSurplus = Math.max(0, poolSummary.remainingPool);
   const fallbackAction = options?.surplusAction ?? "CARRY_OVER";
+  const deficitAction = options?.deficitAction ?? "ABSORB";
 
   const carryOverByUser: Record<string, number> = {};
   const fciQuotaByUser: Record<string, number> = {};
   let totalToInvestFCI = 0;
-
-  for (const m of breakdown.members) {
-    const memberAction = options?.memberActions?.[m.userId] ?? fallbackAction;
-    const memberAmount = Math.max(0, m.toLiquidateToFCI);
-    if (memberAction === "INVEST_FCI") {
-      totalToInvestFCI += memberAmount;
-      fciQuotaByUser[m.userId] = memberAmount;
-      carryOverByUser[m.userId] = 0;
-    } else {
-      fciQuotaByUser[m.userId] = 0;
-      carryOverByUser[m.userId] = memberAmount;
-    }
-  }
-
-  // Si existiera un saldo legado sin dueño individual (de cierres anteriores), aplicar fallbackAction
   let legacyCarryOverForNextMonth = 0;
-  if (breakdown.fromPreviousCarryOver > 0) {
-    if (fallbackAction === "INVEST_FCI") {
-      totalToInvestFCI += breakdown.fromPreviousCarryOver;
+
+  if (breakdown.totalDeficit > 0) {
+    // Mes cerrado con déficit: si el usuario eligió transferir deuda, se arrastra como saldo negativo
+    if (deficitAction === "CARRY_OVER_DEBT") {
+      for (const m of breakdown.members) {
+        fciQuotaByUser[m.userId] = 0;
+        carryOverByUser[m.userId] = m.debtToCarryOver > 0 ? -m.debtToCarryOver : 0;
+      }
+      legacyCarryOverForNextMonth =
+        breakdown.unassignedDeficit > 0 ? -breakdown.unassignedDeficit : 0;
     } else {
-      legacyCarryOverForNextMonth = breakdown.fromPreviousCarryOver;
+      for (const m of breakdown.members) {
+        fciQuotaByUser[m.userId] = 0;
+        carryOverByUser[m.userId] = 0;
+      }
+      legacyCarryOverForNextMonth = 0;
+    }
+  } else {
+    for (const m of breakdown.members) {
+      const memberAction = options?.memberActions?.[m.userId] ?? fallbackAction;
+      const memberAmount = Math.max(0, m.toLiquidateToFCI);
+      if (memberAction === "INVEST_FCI") {
+        totalToInvestFCI += memberAmount;
+        fciQuotaByUser[m.userId] = memberAmount;
+        carryOverByUser[m.userId] = 0;
+      } else {
+        fciQuotaByUser[m.userId] = 0;
+        carryOverByUser[m.userId] = memberAmount;
+      }
+    }
+
+    // Si existiera un saldo legado sin dueño individual (de cierres anteriores), aplicar fallbackAction
+    if (breakdown.fromPreviousCarryOver > 0) {
+      if (fallbackAction === "INVEST_FCI") {
+        totalToInvestFCI += breakdown.fromPreviousCarryOver;
+      } else {
+        legacyCarryOverForNextMonth = breakdown.fromPreviousCarryOver;
+      }
     }
   }
 
@@ -1326,12 +1349,14 @@ export async function closeMonthAction(
 
   const totalCarriedOverNextMonth =
     Object.values(carryOverByUser).reduce((acc, v) => acc + v, 0) + legacyCarryOverForNextMonth;
+  const debtCarriedOver = totalCarriedOverNextMonth < 0 ? Math.abs(totalCarriedOverNextMonth) : 0;
 
   revalidatePath("/");
   return {
     success: true,
     uninvestedSurplus,
-    carryOverForNextMonth: totalCarriedOverNextMonth,
+    carryOverForNextMonth: Math.max(0, totalCarriedOverNextMonth),
+    debtCarriedOver,
     carryOverByUser,
     investedNow,
   };
@@ -2948,7 +2973,10 @@ export async function unapplyPersonalRecurringExpenseAction(expenseId: string) {
 export async function closePersonalMonthAction(
   userId: string,
   year: number,
-  month: number
+  month: number,
+  options?: {
+    deficitAction?: "CARRY_OVER_DEBT" | "ABSORB";
+  }
 ) {
   const household = await ensureDefaultHousehold();
   const period = await prisma.monthlyPeriod.findUnique({
@@ -2985,7 +3013,15 @@ export async function closePersonalMonthAction(
     where: { userId, year, month },
   });
   const totalSpent = expenses.reduce((acc, e) => acc + e.amount, 0);
-  const unspent = Math.max(0, totalAvailable - totalSpent);
+  const rawBalance = totalAvailable - totalSpent;
+  const unspent = Math.max(0, rawBalance);
+  const carryOverForNextMonth =
+    rawBalance >= 0
+      ? rawBalance
+      : options?.deficitAction === "CARRY_OVER_DEBT"
+      ? rawBalance
+      : 0;
+  const debtCarriedOver = carryOverForNextMonth < 0 ? Math.abs(carryOverForNextMonth) : 0;
 
   await prisma.personalIncome.upsert({
     where: {
@@ -3008,7 +3044,7 @@ export async function closePersonalMonthAction(
     },
   });
 
-  // Próximo mes: arrastrar saldo no gastado
+  // Próximo mes: arrastrar saldo no gastado o deuda transferida (negativa)
   const nextMonth = month === 12 ? 1 : month + 1;
   const nextYear = month === 12 ? year + 1 : year;
 
@@ -3021,18 +3057,18 @@ export async function closePersonalMonthAction(
       },
     },
     update: {
-      carriedOverBalance: unspent,
+      carriedOverBalance: carryOverForNextMonth,
     },
     create: {
       userId,
       year: nextYear,
       month: nextMonth,
-      carriedOverBalance: unspent,
+      carriedOverBalance: carryOverForNextMonth,
     },
   });
 
   revalidatePath("/");
-  return { success: true, unspent };
+  return { success: true, unspent, debtCarriedOver };
 }
 
 export async function reopenPersonalMonthAction(

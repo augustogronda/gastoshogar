@@ -1,7 +1,7 @@
 {
-  "version": "1.34.0",
-  "build": 2026120904,
-  "releasedAt": "2026-12-09T14:43:00Z",
-  "title": "Historial de Aportes y Retiros dentro de cada inversión",
-  "description": "Permite registrar cada ingreso o retiro con fecha y nota dentro de cualquier posición activa (histórico o nuevo de hoy), recalculando automáticamente el total puesto y la ganancia o pérdida real contra el valor actual."
+  "version": "1.35.0",
+  "build": 2026121401,
+  "releasedAt": "2026-12-14T12:23:00Z",
+  "title": "Transferencia de deuda al cerrar mes",
+  "description": "Al cerrar un mes con gastos por encima del presupuesto (Hogar o Personal), ahora podés transferir la deuda al mes siguiente para que se compense automáticamente al cargar el próximo sueldo, o absorberla e iniciar en $0."
 }
